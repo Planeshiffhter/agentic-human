@@ -1,0 +1,50 @@
+# Start the source-built stack with docker compose -f docker-compose.local.yml up -d.
+# For live co-editing, set COLLAB_SECRET in .env and add --profile collab.
+name: agentic-human
+
+services:
+  postgres:
+    extends:
+      file: docker-compose.selfhost.yml
+      service: postgres
+    image: pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
+
+  backend:
+    extends:
+      file: docker-compose.selfhost.yml
+      service: backend
+    image: agentic-human-backend:local
+    pull_policy: build
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        VERSION: ${VERSION:-dev}
+        COMMIT: ${COMMIT:-unknown}
+        DATE: ${DATE:-unknown}
+
+  frontend:
+    extends:
+      file: docker-compose.selfhost.yml
+      service: frontend
+    image: agentic-human-web:local
+    pull_policy: build
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+      args:
+        NEXT_PUBLIC_APP_VERSION: ${VERSION:-dev}
+
+  collab:
+    extends:
+      file: docker-compose.selfhost.yml
+      service: collab
+    image: agentic-human-collab:local
+    pull_policy: build
+    build:
+      context: .
+      dockerfile: Dockerfile.collab
+
+volumes:
+  pgdata:
+  backend_uploads:
