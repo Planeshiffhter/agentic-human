@@ -241,16 +241,17 @@ function analyticsEnvironment(value: string | undefined): AiVisitPostHogConfig["
 
 /**
  * PostHog settings from the same variables the Go server reads
- * (`server/internal/analytics`): no `POSTHOG_API_KEY`, or
- * `ANALYTICS_DISABLED`, means nothing is sent.
+ * (`server/internal/analytics`): a PostHog key and host are required, and
+ * `ANALYTICS_DISABLED` overrides both.
  */
 export function aiVisitPostHogConfig(env: Env): AiVisitPostHogConfig | null {
   const apiKey = env.POSTHOG_API_KEY?.trim();
+  const host = env.POSTHOG_HOST?.trim().replace(/\/+$/, "");
   const disabled = env.ANALYTICS_DISABLED?.trim().toLowerCase();
-  if (!apiKey || disabled === "1" || disabled === "true") return null;
+  if (!apiKey || !host || disabled === "1" || disabled === "true") return null;
   return {
     apiKey,
-    host: (env.POSTHOG_HOST?.trim() || "https://us.i.posthog.com").replace(/\/+$/, ""),
+    host,
     environment: analyticsEnvironment(env.ANALYTICS_ENVIRONMENT) ?? analyticsEnvironment(env.APP_ENV) ?? "dev",
   };
 }

@@ -1,10 +1,10 @@
 # Multica installer for Windows - one command to get started.
 #
 # Install CLI (default): connects to multica.ai
-#   irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/Planeshiffhter/agentic-human/main/scripts/install.ps1 | iex
 #
-# Self-host: starts a local Multica server + installs CLI + configures
-#   $env:MULTICA_MODE="local"; irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex
+# Self-host: starts a local Agentic Human server + installs CLI + configures
+#   $env:MULTICA_MODE="local"; irm https://raw.githubusercontent.com/Planeshiffhter/agentic-human/main/scripts/install.ps1 | iex
 #
 
 $ErrorActionPreference = "Stop"
@@ -12,8 +12,8 @@ $ErrorActionPreference = "Stop"
 # ---------------------------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------------------------
-$RepoUrl       = "https://github.com/multica-ai/multica.git"
-$RepoWebUrl    = "https://github.com/multica-ai/multica"
+$RepoUrl       = "https://github.com/Planeshiffhter/agentic-human.git"
+$RepoWebUrl    = "https://github.com/Planeshiffhter/agentic-human"
 $DefaultInstallDir = Join-Path $env:USERPROFILE ".multica\server"
 $InstallDir    = if ($env:MULTICA_INSTALL_DIR) { $env:MULTICA_INSTALL_DIR } else { $DefaultInstallDir }
 
@@ -207,7 +207,7 @@ function Assert-ComposeSupportsSelfHost {
 
 function Get-LatestVersion {
     try {
-        $release = Invoke-RestMethod -Uri "https://api.github.com/repos/multica-ai/multica/releases/latest" -ErrorAction Stop
+        $release = Invoke-RestMethod -Uri "https://api.github.com/repos/Planeshiffhter/agentic-human/releases/latest" -ErrorAction Stop
         return $release.tag_name
     } catch {
         return $null
@@ -247,20 +247,6 @@ function Checkout-ServerRef {
 
     git fetch origin $Ref --depth 1 2>$null
     git checkout --force $Ref 2>$null
-}
-
-function Pull-OfficialSelfHostImages {
-    docker compose -f docker-compose.selfhost.yml pull
-    if ($LASTEXITCODE -eq 0) {
-        return
-    }
-
-    Write-Host ""
-    Write-Warn "Official images for the selected self-host channel are not published yet."
-    Write-Host "This can happen before the first GHCR release is available."
-    Write-Host "From $InstallDir, build from source instead:"
-    Write-Host "  docker compose -f docker-compose.selfhost.yml -f docker-compose.selfhost.build.yml up -d --build"
-    exit 1
 }
 
 function Convert-ToCliArch {
@@ -353,8 +339,34 @@ function Get-InstalledCliVersion {
 # ---------------------------------------------------------------------------
 # CLI Installation
 # ---------------------------------------------------------------------------
+function Install-CliFromSource {
+    if (-not (Test-CommandExists "git") -or -not (Test-CommandExists "go")) {
+        Write-Fail "No release is available. Install Git and Go to build Agentic Human from source."
+    }
+    $tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("agentic-human-" + [guid]::NewGuid())
+    $sourceDir = Join-Path $tmpDir "source"
+    $binDir = Join-Path $env:USERPROFILE ".multica\bin"
+    try {
+        New-Item -ItemType Directory -Path $tmpDir, $binDir -Force | Out-Null
+        Write-Info "Building Agentic Human CLI from the source repository..."
+        git clone --depth 1 --branch main $RepoUrl $sourceDir
+        if ($LASTEXITCODE -ne 0) { Write-Fail "Could not clone Agentic Human." }
+        Push-Location (Join-Path $sourceDir "server")
+        try {
+            go build -o (Join-Path $binDir "multica.exe") ./cmd/multica
+            if ($LASTEXITCODE -ne 0) { Write-Fail "Could not build the Agentic Human CLI." }
+        } finally {
+            Pop-Location
+        }
+        Add-ToUserPath $binDir
+        Write-Ok "Agentic Human CLI installed to $binDir\multica.exe"
+    } finally {
+        Remove-Item $tmpDir -Recurse -Force
+    }
+}
+
 function Install-CliBinary {
-    Write-Info "Installing Multica CLI from GitHub Releases..."
+    Write-Info "Installing Agentic Human CLI from GitHub Releases..."
 
     if (-not [Environment]::Is64BitOperatingSystem) {
         Write-Fail "Multica requires a 64-bit Windows installation."
@@ -364,11 +376,12 @@ function Install-CliBinary {
 
     $latest = Get-LatestVersion
     if (-not $latest) {
-        Write-Fail "Could not determine latest release. Check your network connection."
+        Install-CliFromSource
+        return
     }
 
     $version = $latest.TrimStart('v')
-    $url = "https://github.com/multica-ai/multica/releases/download/$latest/multica-cli-$version-windows-$arch.zip"
+    $url = "https://github.com/Planeshiffhter/agentic-human/releases/download/$latest/multica-cli-$version-windows-$arch.zip"
     $tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) "multica-install"
 
     if (Test-Path $tmpDir) { Remove-Item $tmpDir -Recurse -Force }
@@ -383,7 +396,7 @@ function Install-CliBinary {
     }
 
     # Verify SHA256 checksum
-    $checksumUrl = "https://github.com/multica-ai/multica/releases/download/$latest/checksums.txt"
+    $checksumUrl = "https://github.com/Planeshiffhter/agentic-human/releases/download/$latest/checksums.txt"
     try {
         $checksums = Invoke-WebRequest -Uri $checksumUrl -UseBasicParsing -ErrorAction Stop
         $checksumContent = if ($checksums.Content -is [byte[]]) {
@@ -435,7 +448,7 @@ function Install-CliBinary {
     Remove-Item $tmpDir -Recurse -Force
 
     Add-ToUserPath $binDir
-    Write-Ok "Multica CLI installed to $binDir\multica.exe"
+    Write-Ok "Agentic Human CLI installed to $binDir\multica.exe"
 }
 
 function Add-ToUserPath {
@@ -471,15 +484,15 @@ function Install-Cli {
         }
 
         if ($isUpToDate) {
-            Write-Ok "Multica CLI is up to date ($currentVer)"
+            Write-Ok "Agentic Human CLI is up to date ($currentVer)"
             return
         }
 
-        Write-Info "Multica CLI $currentVer installed, latest is $latestVer - upgrading..."
+        Write-Info "Agentic Human CLI $currentVer installed, latest is $latestVer - upgrading..."
         Install-CliBinary
 
         $newVer = Get-InstalledCliVersion
-        Write-Ok "Multica CLI upgraded ($currentVer -> $newVer)"
+        Write-Ok "Agentic Human CLI upgraded ($currentVer -> $newVer)"
         return
     }
 
@@ -518,7 +531,7 @@ After installing Docker, re-run this script with `$env:MULTICA_MODE="local"`.
 # Server setup (self-host / local)
 # ---------------------------------------------------------------------------
 function Install-Server {
-    Write-Info "Setting up Multica server..."
+    Write-Info "Setting up Agentic Human server..."
     $serverRef = Get-SelfHostRef
     Write-Info "Using self-host assets from $serverRef..."
 
@@ -526,7 +539,7 @@ function Install-Server {
         Write-Info "Updating existing installation at $InstallDir..."
         Write-Warn "Any local changes in $InstallDir will be overwritten."
     } else {
-        Write-Info "Cloning Multica repository..."
+        Write-Info "Cloning Agentic Human repository..."
         if (-not (Test-CommandExists "git")) {
             Write-Fail "Git is not installed. Please install git and re-run."
         }
@@ -563,10 +576,10 @@ function Install-Server {
     Assert-ComposeSupportsSelfHost
     Assert-SelfHostPortsAvailable
 
-    Write-Info "Pulling official Multica images..."
-    Pull-OfficialSelfHostImages
-    Write-Info "Starting Multica services (this may take a few minutes on first run)..."
-    docker compose -f docker-compose.selfhost.yml up -d
+    Write-Info "Building Agentic Human images..."
+    Write-Info "Starting Agentic Human services (this may take a few minutes on first run)..."
+    docker compose -f docker-compose.selfhost.yml up -d --build
+    if ($LASTEXITCODE -ne 0) { Write-Fail "Docker Compose could not start Agentic Human." }
 
     # Read the ports Compose actually published, once, and reuse them for both
     # the health check and the summary so the two can never disagree.
@@ -592,7 +605,7 @@ function Install-Server {
     }
 
     if ($ready) {
-        Write-Ok "Multica server is running"
+        Write-Ok "Agentic Human server is running"
     } else {
         Write-Warn "Server is still starting. Check logs with:"
         Write-Host "  cd $InstallDir; docker compose -f docker-compose.selfhost.yml logs"
@@ -607,14 +620,14 @@ function Install-Server {
 # ---------------------------------------------------------------------------
 function Start-DefaultInstall {
     Write-Host ""
-    Write-Host "  Multica - Installer" -ForegroundColor White
+    Write-Host "  Agentic Human - Installer" -ForegroundColor White
     Write-Host ""
 
     Install-Cli
 
     Write-Host ""
     Write-Host "  ============================================" -ForegroundColor Green
-    Write-Host "  [OK] Multica CLI is ready!" -ForegroundColor Green
+    Write-Host "  [OK] Agentic Human CLI is ready!" -ForegroundColor Green
     Write-Host "  ============================================" -ForegroundColor Green
     Write-Host ""
     Write-Host "  Next: configure your environment"
@@ -623,7 +636,7 @@ function Start-DefaultInstall {
     Write-Host "     multica setup self-host      " -NoNewline; Write-Host "# Connect to a self-hosted server" -ForegroundColor DarkGray
     Write-Host ""
     Write-Host "  Self-hosting? Install the server first:"
-    Write-Host '     $env:MULTICA_MODE="with-server"; irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex'
+    Write-Host '     $env:MULTICA_MODE="with-server"; irm https://raw.githubusercontent.com/Planeshiffhter/agentic-human/main/scripts/install.ps1 | iex'
     Write-Host ""
 }
 
@@ -632,7 +645,7 @@ function Start-DefaultInstall {
 # ---------------------------------------------------------------------------
 function Start-LocalInstall {
     Write-Host ""
-    Write-Host "  Multica - Self-Host Installer" -ForegroundColor White
+    Write-Host "  Agentic Human - Self-Host Installer" -ForegroundColor White
     Write-Host "  Provisioning server infrastructure + installing CLI"
     Write-Host ""
 
@@ -642,7 +655,7 @@ function Start-LocalInstall {
 
     Write-Host ""
     Write-Host "  ============================================" -ForegroundColor Green
-    Write-Host "  [OK] Multica server is running and CLI is ready!" -ForegroundColor Green
+    Write-Host "  [OK] Agentic Human server is running and CLI is ready!" -ForegroundColor Green
     Write-Host "  ============================================" -ForegroundColor Green
     Write-Host ""
     Write-Host "  Frontend:  http://localhost:$($script:SelfHostFrontendPort)"
@@ -657,7 +670,7 @@ function Start-LocalInstall {
     Write-Host "  or read the generated code from backend logs when Resend is unset."
     Write-Host ""
     Write-Host "  To stop all services:"
-    Write-Host '     $env:MULTICA_MODE="stop"; irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex'
+    Write-Host '     $env:MULTICA_MODE="stop"; irm https://raw.githubusercontent.com/Planeshiffhter/agentic-human/main/scripts/install.ps1 | iex'
     Write-Host ""
 }
 

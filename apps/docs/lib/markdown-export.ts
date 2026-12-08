@@ -100,7 +100,7 @@ const MARKDOWN_RENDERERS: Record<
     block(
       [
         `- [Discord](https://discord.gg/W8gYBn226t): ${attributeText(attributes.discordDescription)}`,
-        `- [GitHub](https://github.com/multica-ai/multica): ${attributeText(attributes.githubDescription)}`,
+        `- [GitHub](https://github.com/Planeshiffhter/agentic-human): ${attributeText(attributes.githubDescription)}`,
         `- [X](https://x.com/MulticaAI): ${attributeText(attributes.xDescription)}`,
       ].join("\n"),
     ),

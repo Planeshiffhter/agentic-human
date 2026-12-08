@@ -2,10 +2,10 @@
 # Multica installer — installs the CLI and optionally provisions a self-host server.
 #
 # Install / upgrade CLI only:
-#   curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/Planeshiffhter/agentic-human/main/scripts/install.sh | bash
 #
 # Install CLI + provision self-host server:
-#   curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash -s -- --with-server
+#   curl -fsSL https://raw.githubusercontent.com/Planeshiffhter/agentic-human/main/scripts/install.sh | bash -s -- --with-server
 #
 # After installation, run `multica setup` to configure your environment.
 #
@@ -14,10 +14,11 @@ set -euo pipefail
 # ---------------------------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------------------------
-REPO_URL="https://github.com/multica-ai/multica.git"
-REPO_WEB_URL="https://github.com/multica-ai/multica"  # without .git, for GitHub web APIs
+REPO_URL="https://github.com/Planeshiffhter/agentic-human.git"
+REPO_WEB_URL="https://github.com/Planeshiffhter/agentic-human"  # without .git, for GitHub web APIs
 INSTALL_DIR="${MULTICA_INSTALL_DIR:-$HOME/.multica/server}"
-BREW_PACKAGE="multica-ai/tap/multica"
+BREW_TAP="${MULTICA_BREW_TAP:-}"
+BREW_PACKAGE="${BREW_TAP:+$BREW_TAP/multica}"
 
 # Host ports Compose reported after `up -d`; set by setup_server and reused by
 # the summary so the health check and the printed URLs cannot diverge.
@@ -198,7 +199,7 @@ detect_os() {
     Linux)  OS="linux" ;;
     MINGW*|MSYS*|CYGWIN*)
             fail "This script does not support Windows. Use the PowerShell installer instead:
-  irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex" ;;
+  irm https://raw.githubusercontent.com/Planeshiffhter/agentic-human/main/scripts/install.ps1 | iex" ;;
     *)      fail "Unsupported operating system: $(uname -s). Multica supports macOS, Linux, and Windows." ;;
   esac
 
@@ -223,10 +224,10 @@ _dump_brew_log() {
 }
 
 install_cli_brew() {
-  info "Installing Multica CLI via Homebrew..."
+  info "Installing Agentic Human CLI via Homebrew..."
   local brew_log
   brew_log=$(mktemp)
-  if ! brew tap multica-ai/tap >"$brew_log" 2>&1; then
+  if ! brew tap "$BREW_TAP" >"$brew_log" 2>&1; then
     warn "Failed to add Homebrew tap. Falling back to GitHub Releases binary install."
     _dump_brew_log "$brew_log"
     rm -f "$brew_log"
@@ -236,7 +237,7 @@ install_cli_brew() {
   if ! brew install "$BREW_PACKAGE" >"$brew_log" 2>&1; then
     if brew list "$BREW_PACKAGE" >/dev/null 2>&1; then
       rm -f "$brew_log"
-      ok "Multica CLI already installed via Homebrew"
+      ok "Agentic Human CLI already installed via Homebrew"
     else
       warn "Failed to install multica via Homebrew. Falling back to GitHub Releases binary install."
       _dump_brew_log "$brew_log"
@@ -245,22 +246,23 @@ install_cli_brew() {
     fi
   else
     rm -f "$brew_log"
-    ok "Multica CLI installed via Homebrew"
+    ok "Agentic Human CLI installed via Homebrew"
   fi
 }
 
 install_cli_binary() {
-  info "Installing Multica CLI from GitHub Releases..."
+  info "Installing Agentic Human CLI from GitHub Releases..."
 
   # Get latest release tag
   local latest
   latest=$(curl -sI "$REPO_WEB_URL/releases/latest" 2>/dev/null | grep -i '^location:' | sed 's/.*tag\///' | tr -d '\r\n' || true)
   if [ -z "$latest" ]; then
-    fail "Could not determine latest release. Check your network connection."
+    install_cli_from_source
+    return
   fi
 
   local version="${latest#v}"
-  local url="https://github.com/multica-ai/multica/releases/download/${latest}/multica-cli-${version}-${OS}-${ARCH}.tar.gz"
+  local url="https://github.com/Planeshiffhter/agentic-human/releases/download/${latest}/multica-cli-${version}-${OS}-${ARCH}.tar.gz"
   local tmp_dir
   tmp_dir=$(mktemp -d)
 
@@ -272,17 +274,38 @@ install_cli_binary() {
 
   tar -xzf "$tmp_dir/multica.tar.gz" -C "$tmp_dir" multica
 
+  install_cli_executable "$tmp_dir/multica"
+  rm -rf "$tmp_dir"
+}
+
+install_cli_from_source() {
+  command_exists git && command_exists go ||
+    fail "No release is available. Install Git and Go to build Agentic Human from source."
+  local tmp_dir
+  tmp_dir=$(mktemp -d)
+  info "Building Agentic Human CLI from the source repository..."
+  if ! git clone --depth 1 --branch main "$REPO_URL" "$tmp_dir/source" ||
+    ! (cd "$tmp_dir/source/server" && go build -o "$tmp_dir/multica" ./cmd/multica); then
+    rm -rf "$tmp_dir"
+    fail "Could not build the Agentic Human CLI."
+  fi
+  install_cli_executable "$tmp_dir/multica"
+  rm -rf "$tmp_dir"
+}
+
+install_cli_executable() {
+  local executable="$1"
   # Try /usr/local/bin first, fall back to ~/.local/bin. Tests and scripted
   # installs can override the first choice with MULTICA_BIN_DIR.
   local bin_dir="${MULTICA_BIN_DIR:-/usr/local/bin}"
   if [ -w "$bin_dir" ]; then
-    mv "$tmp_dir/multica" "$bin_dir/multica"
+    mv "$executable" "$bin_dir/multica"
   elif command_exists sudo; then
-    sudo mv "$tmp_dir/multica" "$bin_dir/multica"
+    sudo mv "$executable" "$bin_dir/multica"
   else
     bin_dir="$HOME/.local/bin"
     mkdir -p "$bin_dir"
-    mv "$tmp_dir/multica" "$bin_dir/multica"
+    mv "$executable" "$bin_dir/multica"
     chmod +x "$bin_dir/multica"
     # Add to PATH if not already there
     if ! echo "$PATH" | tr ':' '\n' | grep -q "^$bin_dir$"; then
@@ -291,8 +314,7 @@ install_cli_binary() {
     fi
   fi
 
-  rm -rf "$tmp_dir"
-  ok "Multica CLI installed to $bin_dir/multica"
+  ok "Agentic Human CLI installed to $bin_dir/multica"
 }
 
 add_to_path() {
@@ -354,27 +376,14 @@ checkout_server_ref() {
   fi
 }
 
-pull_official_selfhost_images() {
-  if docker compose -f docker-compose.selfhost.yml pull; then
-    return
-  fi
-
-  echo ""
-  warn "Official images for the selected self-host channel are not published yet."
-  echo "This can happen before the first GHCR release is available."
-  echo "From $INSTALL_DIR, build from source instead:"
-  echo "  docker compose -f docker-compose.selfhost.yml -f docker-compose.selfhost.build.yml up -d --build"
-  exit 1
-}
-
 upgrade_cli_brew() {
-  info "Upgrading Multica CLI via Homebrew..."
+  info "Upgrading Agentic Human CLI via Homebrew..."
   brew update 2>/dev/null || true
   if brew upgrade "$BREW_PACKAGE" 2>/dev/null; then
-    ok "Multica CLI upgraded via Homebrew"
+    ok "Agentic Human CLI upgraded via Homebrew"
   else
     # brew upgrade exits non-zero if already up to date
-    ok "Multica CLI is already the latest version"
+    ok "Agentic Human CLI is already the latest version"
   fi
 }
 
@@ -391,7 +400,7 @@ install_cli() {
       # An empty lookup (offline, 500, no redirect) used to fall into the
       # "versions are equal" branch below and print "up to date". The installed
       # CLI still works, so keep it — but say what actually happened.
-      warn "Could not determine the latest Multica CLI release; keeping the installed $current_ver. Check your network connection and re-run the installer to upgrade."
+      warn "Could not determine the latest Agentic Human CLI release; keeping the installed $current_ver. Check your network connection and re-run the installer to upgrade."
       return 0
     fi
 
@@ -400,12 +409,12 @@ install_cli() {
     local latest_cmp="${latest_ver#v}"
 
     if [ "$current_cmp" = "$latest_cmp" ]; then
-      ok "Multica CLI is up to date ($current_ver)"
+      ok "Agentic Human CLI is up to date ($current_ver)"
       return 0
     fi
 
-    info "Multica CLI $current_ver installed, latest is $latest_ver — upgrading..."
-    if command_exists brew && brew list "$BREW_PACKAGE" >/dev/null 2>&1; then
+    info "Agentic Human CLI $current_ver installed, latest is $latest_ver — upgrading..."
+    if [ -n "$BREW_TAP" ] && command_exists brew && brew list "$BREW_PACKAGE" >/dev/null 2>&1; then
       upgrade_cli_brew
     else
       install_cli_binary
@@ -413,11 +422,11 @@ install_cli() {
 
     local new_ver
     new_ver=$(multica version 2>/dev/null | awk 'NR==1{print $2}' || echo "unknown")
-    ok "Multica CLI upgraded ($current_ver → $new_ver)"
+    ok "Agentic Human CLI upgraded ($current_ver → $new_ver)"
     return 0
   fi
 
-  if command_exists brew; then
+  if [ -n "$BREW_TAP" ] && command_exists brew; then
     install_cli_brew || install_cli_binary
   else
     install_cli_binary
@@ -455,7 +464,7 @@ After installing Docker, re-run this script with --with-server."
 # Server setup (self-host / --with-server)
 # ---------------------------------------------------------------------------
 setup_server() {
-  info "Setting up Multica server..."
+  info "Setting up Agentic Human server..."
   local server_ref
   server_ref=$(get_selfhost_ref)
   info "Using self-host assets from ${server_ref}..."
@@ -464,7 +473,7 @@ setup_server() {
     info "Updating existing installation at $INSTALL_DIR..."
     cd "$INSTALL_DIR"
   else
-    info "Cloning Multica repository..."
+    info "Cloning Agentic Human repository..."
     if ! command_exists git; then
       fail "Git is not installed. Please install git and re-run."
     fi
@@ -509,10 +518,9 @@ setup_server() {
   check_selfhost_ports
 
   # Start Docker Compose
-  info "Pulling official Multica images..."
-  pull_official_selfhost_images
-  info "Starting Multica services (this may take a few minutes on first run)..."
-  docker compose -f docker-compose.selfhost.yml up -d
+  info "Building Agentic Human images..."
+  info "Starting Agentic Human services (this may take a few minutes on first run)..."
+  docker compose -f docker-compose.selfhost.yml up -d --build
 
   # Read the ports Compose actually published, once, and reuse them for both the
   # health check and the summary so the two can never disagree.
@@ -537,7 +545,7 @@ setup_server() {
   done
 
   if [ "$ready" = true ]; then
-    ok "Multica server is running"
+    ok "Agentic Human server is running"
   else
     warn "Server is still starting. You can check logs with:"
     echo "  cd $INSTALL_DIR && docker compose -f docker-compose.selfhost.yml logs"
@@ -551,7 +559,7 @@ setup_server() {
 # ---------------------------------------------------------------------------
 run_default() {
   printf "\n"
-  printf "${BOLD}  Multica — Installer${RESET}\n"
+  printf "${BOLD}  Agentic Human — Installer${RESET}\n"
   printf "\n"
 
   detect_os
@@ -559,7 +567,7 @@ run_default() {
 
   printf "\n"
   printf "${BOLD}${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${RESET}\n"
-  printf "${BOLD}${GREEN}  ✓ Multica CLI is ready!${RESET}\n"
+  printf "${BOLD}${GREEN}  ✓ Agentic Human CLI is ready!${RESET}\n"
   printf "${BOLD}${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${RESET}\n"
   printf "\n"
   printf "  ${BOLD}Next: configure your environment${RESET}\n"
@@ -569,7 +577,7 @@ run_default() {
   printf "\n"
   print_remote_server_token_hint
   printf "  ${BOLD}Self-hosting?${RESET} Install the server first:\n"
-  printf "     curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash -s -- --with-server\n"
+  printf "     curl -fsSL https://raw.githubusercontent.com/Planeshiffhter/agentic-human/main/scripts/install.sh | bash -s -- --with-server\n"
   printf "\n"
 }
 
@@ -578,7 +586,7 @@ run_default() {
 # ---------------------------------------------------------------------------
 run_with_server() {
   printf "\n"
-  printf "${BOLD}  Multica — Self-Host Installer${RESET}\n"
+  printf "${BOLD}  Agentic Human — Self-Host Installer${RESET}\n"
   printf "  Provisioning server infrastructure + installing CLI\n"
   printf "\n"
 
@@ -589,7 +597,7 @@ run_with_server() {
 
   printf "\n"
   printf "${BOLD}${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${RESET}\n"
-  printf "${BOLD}${GREEN}  ✓ Multica server is running and CLI is ready!${RESET}\n"
+  printf "${BOLD}${GREEN}  ✓ Agentic Human server is running and CLI is ready!${RESET}\n"
   printf "${BOLD}${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${RESET}\n"
   printf "\n"
   printf "  ${BOLD}Frontend:${RESET}  http://localhost:%s\n" "$SELFHOST_FRONTEND_PORT"
@@ -604,7 +612,7 @@ run_with_server() {
   printf "  or read the generated code from backend logs when Resend is unset.\n"
   printf "\n"
   printf "  ${BOLD}To stop all services:${RESET}\n"
-  printf "     curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash -s -- --stop\n"
+  printf "     curl -fsSL https://raw.githubusercontent.com/Planeshiffhter/agentic-human/main/scripts/install.sh | bash -s -- --stop\n"
   printf "\n"
 }
 
@@ -648,7 +656,7 @@ main() {
       --help|-h)
         echo "Usage: install.sh [--with-server | --stop]"
         echo ""
-        echo "  (default)       Install / upgrade the Multica CLI"
+        echo "  (default)       Install / upgrade the Agentic Human CLI"
         echo "  --with-server   Install CLI + provision a self-host server (Docker)"
         echo "  --stop          Stop a self-hosted installation"
         echo ""

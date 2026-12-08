@@ -7,10 +7,7 @@ import (
 	"time"
 )
 
-const (
-	productionEndpoint = "https://telemetry.multica.ai/v1/telemetry/events"
-	httpTimeout        = 5 * time.Second
-)
+const httpTimeout = 5 * time.Second
 
 type deliveryDisposition int
 
@@ -25,18 +22,16 @@ type eventSender interface {
 	Close()
 }
 
-// HTTPClient only knows the fixed first-party V1 endpoint. The unexported test
-// constructor below permits local fake servers without creating a deployment
-// configuration surface that could redirect production telemetry.
+// HTTPClient sends snapshots only to the configured collector.
 type HTTPClient struct {
 	endpoint string
 	client   *http.Client
 }
 
-func newHTTPClient() *HTTPClient {
+func newHTTPClient(endpoint string) *HTTPClient {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	return &HTTPClient{
-		endpoint: productionEndpoint,
+		endpoint: endpoint,
 		client: &http.Client{
 			Transport: transport,
 			Timeout:   httpTimeout,

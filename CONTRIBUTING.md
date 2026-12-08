@@ -1,6 +1,6 @@
 # Contributing Guide
 
-This guide documents issue and pull request requirements and the local development workflow for contributors working on the Multica codebase.
+This guide documents issue and pull request requirements and the local development workflow for contributors working on the Agentic Human codebase.
 
 It covers:
 
@@ -16,7 +16,7 @@ It covers:
 
 ## Contribution Terms
 
-By submitting a contribution to Multica — a pull request, a patch, or any
+By submitting a contribution to Agentic Human — a pull request, a patch, or any
 other work — you agree to condition 2 of the [Multica License](LICENSE):
 
 - your contribution is submitted under the Multica License as a whole (the
@@ -89,7 +89,7 @@ From the repository root, upload files to an existing PR with Node.js 22+ and
 [GitHub CLI 2.103.2+](https://github.com/cli/cli/releases/tag/v2.103.2):
 
 ```bash
-scripts/pr-shots --repo multica-ai/multica 123 ./before.png ./after.png ./demo.mp4
+scripts/pr-shots --repo Planeshiffhter/agentic-human 123 ./before.png ./after.png ./demo.mp4
 ```
 
 By default, the script appends attachments at the end of the PR description
@@ -118,7 +118,7 @@ To migrate an existing screenshot while keeping its caption and position, use
 Markdown image, such as `![Original caption](https://example.com/old.png)`:
 
 ```bash
-scripts/pr-shots --repo multica-ai/multica \
+scripts/pr-shots --repo Planeshiffhter/agentic-human \
   --replace https://example.com/old.png 123 ./after.png
 ```
 
@@ -209,9 +209,9 @@ body, and edit `pr.md` to add the evidence. Retain its other sections and closin
 issue references when saving it.
 
 ```bash
-gh pr view 123 --repo multica-ai/multica --json body --jq .body > ./pr.md
+gh pr view 123 --repo Planeshiffhter/agentic-human --json body --jq .body > ./pr.md
 # Edit pr.md to add the uploaded image Markdown under Screenshots.
-gh pr edit 123 --repo multica-ai/multica --body-file ./pr.md
+gh pr edit 123 --repo Planeshiffhter/agentic-human --body-file ./pr.md
 ```
 
 Check the upstream PR's rendered images and verify the URLs open while signed
@@ -721,7 +721,7 @@ Two constraints are enforced rather than documented:
 ### An environment that outlives the agent's run
 
 When a reviewer should open the app after the run ends, an agent inside a
-Multica task starts an environment this repository declares in
+Agentic Human task starts an environment this repository declares in
 `.multica/environments.toml`:
 
 ```bash
@@ -878,7 +878,7 @@ make destroy ARGS="--yes"
 
 The script finds the window by its owner PID, the process listening on the
 CDP port that `make status` has verified for this environment. It never matches
-by app name or window title: a dev build is also called "Multica Canary", and
+by app name or window title: a dev build is also called "Agentic Human Canary", and
 its title is the current page, so either could pick up your own Desktop window.
 Transparent rounded corners are flattened onto white, and the colour profile is
 kept. The app running the command needs Screen Recording permission.

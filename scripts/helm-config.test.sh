@@ -96,7 +96,7 @@ reject_rendered_value "$default_all" 'COLLAB_'
 
 collab_all="$(helm template multica "$CHART_DIR" --set collab.enabled=true)"
 require_rendered_value "$collab_all" 'name: multica-collab'
-require_rendered_value "$collab_all" 'image: "ghcr.io/multica-ai/multica-collab:'
+require_rendered_value "$collab_all" 'image: "ghcr.io/planeshiffhter/agentic-human-collab:'
 require_rendered_value "$collab_all" 'value: "http://multica-backend:8080"'
 collab_deployment="$(helm template multica "$CHART_DIR" --set collab.enabled=true --show-only templates/collab.yaml | sed -n '/kind: Deployment/,$p')"
 require_rendered_value "$collab_deployment" 'replicas: 1'

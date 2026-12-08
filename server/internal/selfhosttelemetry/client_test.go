@@ -10,11 +10,12 @@ import (
 	"time"
 )
 
-func TestProductionHTTPClientIsFixedAndBounded(t *testing.T) {
+func TestProductionHTTPClientUsesConfiguredEndpointAndTimeout(t *testing.T) {
 	t.Parallel()
-	client := newHTTPClient()
+	const endpoint = "https://collector.example.com/v1/telemetry/events"
+	client := newHTTPClient(endpoint)
 	defer client.Close()
-	if client.endpoint != "https://telemetry.multica.ai/v1/telemetry/events" {
+	if client.endpoint != endpoint {
 		t.Fatalf("endpoint = %q", client.endpoint)
 	}
 	if client.client.Timeout != 5*time.Second {

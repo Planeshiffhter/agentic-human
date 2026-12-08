@@ -22,9 +22,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -34,9 +37,7 @@ import (
 	"golang.org/x/sync/singleflight"
 )
 
-// DefaultIndexURL is the official registry, github.com/multica-ai/multica-themes.
-// Its index is generated onto the `index` branch.
-const DefaultIndexURL = "https://raw.githubusercontent.com/multica-ai/multica-themes/index/index.json"
+const registryDirectory = "vendor/multica-themes"
 
 const (
 	// MaxPackageBytes matches THEME_PACKAGE_MAX_BYTES in packages/core/appearance.
@@ -104,6 +105,7 @@ type Config struct {
 // Store serves the registry with caching. It is safe for concurrent use.
 type Store struct {
 	indexURL *url.URL
+	registry fs.FS
 	client   *http.Client
 	ttl      time.Duration
 	now      func() time.Time
@@ -117,15 +119,18 @@ type Store struct {
 	files *lru
 }
 
-// New returns a Store for the registry at cfg.IndexURL.
+// New uses the vendored registry unless an HTTP(S) index URL is configured.
 func New(cfg Config) (*Store, error) {
-	raw := cfg.IndexURL
-	if raw == "" {
-		raw = DefaultIndexURL
-	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
-		return nil, fmt.Errorf("theme registry URL %q must be an absolute http(s) URL", raw)
+	var indexURL *url.URL
+	var registry fs.FS
+	if cfg.IndexURL == "" {
+		registry = os.DirFS(localRegistryDirectory())
+	} else {
+		var err error
+		indexURL, err = url.Parse(cfg.IndexURL)
+		if err != nil || indexURL.Host == "" || (indexURL.Scheme != "https" && indexURL.Scheme != "http") {
+			return nil, fmt.Errorf("theme registry URL %q must be an absolute http(s) URL", cfg.IndexURL)
+		}
 	}
 	client := cfg.HTTPClient
 	if client == nil {
@@ -143,7 +148,25 @@ func New(cfg Config) (*Store, error) {
 	if now == nil {
 		now = time.Now
 	}
-	return &Store{indexURL: u, client: client, ttl: ttl, now: now, files: newLRU(cacheBytes)}, nil
+	return &Store{indexURL: indexURL, registry: registry, client: client, ttl: ttl, now: now, files: newLRU(cacheBytes)}, nil
+}
+
+// Find the snapshot from the checkout root, a server subdirectory, or the
+// Docker image's working directory.
+func localRegistryDirectory() string {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return registryDirectory
+	}
+	for dir := cwd; ; dir = filepath.Dir(dir) {
+		candidate := filepath.Join(dir, registryDirectory)
+		if info, err := os.Stat(filepath.Join(candidate, "index.json")); err == nil && info.Mode().IsRegular() {
+			return candidate
+		}
+		if dir == filepath.Dir(dir) {
+			return filepath.Join(cwd, registryDirectory)
+		}
+	}
 }
 
 // Themes lists the registry's themes.
@@ -228,10 +251,9 @@ func (s *Store) Screenshot(ctx context.Context, id, mode string) ([]byte, string
 	if !ok {
 		return nil, "", ErrNotFound
 	}
-	u := s.indexURL.ResolveReference(&url.URL{Path: file})
-	key := "screenshot\x00" + theme.ID + "\x00" + theme.Version + "\x00" + u.String()
+	key := "screenshot\x00" + theme.ID + "\x00" + theme.Version + "\x00" + file
 	data, err := s.cached(ctx, key, func(ctx context.Context) ([]byte, error) {
-		return s.get(ctx, u, maxScreenshotBytes)
+		return s.registryFile(ctx, file, maxScreenshotBytes)
 	})
 	if err != nil {
 		return nil, "", err
@@ -258,7 +280,7 @@ func (s *Store) cached(ctx context.Context, key string, load func(context.Contex
 }
 
 func (s *Store) fetchIndex(ctx context.Context) ([]Theme, error) {
-	body, err := s.get(ctx, s.indexURL, maxIndexBytes)
+	body, err := s.registryFile(ctx, "index.json", maxIndexBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -330,12 +352,28 @@ func textLength(s string) int {
 	return len(utf16.Encode([]rune(s)))
 }
 
+func (s *Store) registryFile(ctx context.Context, name string, limit int64) ([]byte, error) {
+	if s.registry == nil {
+		u := s.indexURL
+		if name != "index.json" {
+			u = u.ResolveReference(&url.URL{Path: name})
+		}
+		return s.get(ctx, u, limit)
+	}
+	file, err := s.registry.Open(name)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrUpstream, err)
+	}
+	defer file.Close()
+	return readBounded(file, name, limit)
+}
+
 func (s *Store) get(ctx context.Context, u *url.URL, limit int64) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "multica-theme-store")
+	req.Header.Set("User-Agent", "agentic-human-theme-store")
 	res, err := s.client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrUpstream, err)
@@ -344,12 +382,16 @@ func (s *Store) get(ctx context.Context, u *url.URL, limit int64) ([]byte, error
 	if res.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("%w: GET %s: %s", ErrUpstream, u.Redacted(), res.Status)
 	}
-	data, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
+	return readBounded(res.Body, u.Redacted(), limit)
+}
+
+func readBounded(r io.Reader, name string, limit int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, limit+1))
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrUpstream, err)
 	}
 	if int64(len(data)) > limit {
-		return nil, fmt.Errorf("%w: %s is larger than %d bytes", ErrUpstream, u.Redacted(), limit)
+		return nil, fmt.Errorf("%w: %s is larger than %d bytes", ErrUpstream, name, limit)
 	}
 	return data, nil
 }

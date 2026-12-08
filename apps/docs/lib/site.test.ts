@@ -45,11 +45,11 @@ describe("docsAlternates", () => {
     const { docsAlternates } = await import("./site");
 
     expect(docsAlternates(["agents"])).toEqual({
-      canonical: "https://www.multica.ai/docs/agents",
+      canonical: "http://localhost:3000/docs/agents",
       languages: {
-        en: "https://www.multica.ai/docs/agents",
-        zh: "https://www.multica.ai/docs/zh/agents",
-        "x-default": "https://www.multica.ai/docs/agents",
+        en: "http://localhost:3000/docs/agents",
+        zh: "http://localhost:3000/docs/zh/agents",
+        "x-default": "http://localhost:3000/docs/agents",
       },
     });
   });
@@ -65,12 +65,12 @@ describe("docsAlternates", () => {
     const { docsAlternates } = await import("./site");
 
     expect(docsAlternates(["agents"])).toEqual({
-      canonical: "https://www.multica.ai/docs/agents",
+      canonical: "http://localhost:3000/docs/agents",
       languages: {
-        en: "https://www.multica.ai/docs/agents",
-        zh: "https://www.multica.ai/docs/zh/agents",
-        ko: "https://www.multica.ai/docs/ko/agents",
-        "x-default": "https://www.multica.ai/docs/agents",
+        en: "http://localhost:3000/docs/agents",
+        zh: "http://localhost:3000/docs/zh/agents",
+        ko: "http://localhost:3000/docs/ko/agents",
+        "x-default": "http://localhost:3000/docs/agents",
       },
     });
   });
@@ -80,12 +80,12 @@ describe("docsAlternates", () => {
     const { docsAlternates } = await import("./site");
 
     expect(docsAlternates(["agents"])).toEqual({
-      canonical: "https://www.multica.ai/docs/agents",
+      canonical: "http://localhost:3000/docs/agents",
       languages: {
-        en: "https://www.multica.ai/docs/agents",
-        zh: "https://www.multica.ai/docs/zh/agents",
-        ja: "https://www.multica.ai/docs/ja/agents",
-        "x-default": "https://www.multica.ai/docs/agents",
+        en: "http://localhost:3000/docs/agents",
+        zh: "http://localhost:3000/docs/zh/agents",
+        ja: "http://localhost:3000/docs/ja/agents",
+        "x-default": "http://localhost:3000/docs/agents",
       },
     });
   });
@@ -95,12 +95,12 @@ describe("docsAlternates", () => {
     const { docsAlternates } = await import("./site");
 
     expect(docsAlternates(["agents"])).toEqual({
-      canonical: "https://www.multica.ai/docs/agents",
+      canonical: "http://localhost:3000/docs/agents",
       languages: {
-        en: "https://www.multica.ai/docs/agents",
-        zh: "https://www.multica.ai/docs/zh/agents",
-        "zh-Hant": "https://www.multica.ai/docs/zh-Hant/agents",
-        "x-default": "https://www.multica.ai/docs/agents",
+        en: "http://localhost:3000/docs/agents",
+        zh: "http://localhost:3000/docs/zh/agents",
+        "zh-Hant": "http://localhost:3000/docs/zh-Hant/agents",
+        "x-default": "http://localhost:3000/docs/agents",
       },
     });
   });
@@ -110,12 +110,12 @@ describe("docsAlternates", () => {
     const { docsAlternates } = await import("./site");
 
     expect(docsAlternates(["agents"])).toEqual({
-      canonical: "https://www.multica.ai/docs/agents",
+      canonical: "http://localhost:3000/docs/agents",
       languages: {
-        en: "https://www.multica.ai/docs/agents",
-        zh: "https://www.multica.ai/docs/zh/agents",
-        fr: "https://www.multica.ai/docs/fr/agents",
-        "x-default": "https://www.multica.ai/docs/agents",
+        en: "http://localhost:3000/docs/agents",
+        zh: "http://localhost:3000/docs/zh/agents",
+        fr: "http://localhost:3000/docs/fr/agents",
+        "x-default": "http://localhost:3000/docs/agents",
       },
     });
   });
@@ -124,11 +124,11 @@ describe("docsAlternates", () => {
     const { docsAlternates } = await import("./site");
 
     expect(docsAlternates([])).toEqual({
-      canonical: "https://www.multica.ai/docs",
+      canonical: "http://localhost:3000/docs",
       languages: {
-        en: "https://www.multica.ai/docs",
-        zh: "https://www.multica.ai/docs/zh",
-        "x-default": "https://www.multica.ai/docs",
+        en: "http://localhost:3000/docs",
+        zh: "http://localhost:3000/docs/zh",
+        "x-default": "http://localhost:3000/docs",
       },
     });
   });

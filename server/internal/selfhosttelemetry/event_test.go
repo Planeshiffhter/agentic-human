@@ -11,25 +11,25 @@ import (
 	"github.com/google/uuid"
 )
 
-func TestConfigFromDoNotTrack(t *testing.T) {
+func TestConfigFromEnv(t *testing.T) {
 	t.Parallel()
+	const collector = "https://collector.example.com/v1/telemetry/events"
 	for _, tt := range []struct {
-		raw     string
-		enabled bool
+		name       string
+		doNotTrack string
+		endpoint   string
+		want       Config
 	}{
-		{"", true},
-		{"0", true},
-		{"false", true},
-		{"yes", true},
-		{"1", false},
-		{" true ", false},
-		{"TRUE", false},
-		{" TrUe\t", false},
+		{name: "default"},
+		{name: "explicit collector", endpoint: collector, want: Config{Enabled: true, Endpoint: collector}},
+		{name: "opt out", doNotTrack: " TrUe ", endpoint: collector},
+		{name: "insecure collector", endpoint: "http://collector.example.com"},
+		{name: "malformed collector", endpoint: "https:///v1/telemetry/events"},
 	} {
-		t.Run(tt.raw, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if got := ConfigFromDoNotTrack(tt.raw).Enabled; got != tt.enabled {
-				t.Fatalf("Enabled = %v, want %v", got, tt.enabled)
+			if got := ConfigFromEnv(tt.doNotTrack, tt.endpoint); got != tt.want {
+				t.Fatalf("config = %+v, want %+v", got, tt.want)
 			}
 		})
 	}
@@ -42,7 +42,7 @@ func TestLogStartupStatus(t *testing.T) {
 		message string
 	}{
 		{name: "enabled", config: Config{Enabled: true}, message: "self-host telemetry enabled"},
-		{name: "disabled", config: Config{Enabled: false}, message: "self-host telemetry disabled via DO_NOT_TRACK"},
+		{name: "disabled", config: Config{Enabled: false}, message: "self-host telemetry disabled"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -78,7 +78,7 @@ func TestDisabledConfigConstructsNoTelemetryDependencies(t *testing.T) {
 			return nil
 		},
 	}
-	worker := newWithFactories(ConfigFromDoNotTrack(" TRUE "), "v1.0.0", nil, factories)
+	worker := newWithFactories(ConfigFromEnv("", ""), "v1.0.0", nil, factories)
 	if worker != nil {
 		t.Fatal("disabled telemetry constructed a worker")
 	}

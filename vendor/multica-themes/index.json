@@ -1,0 +1,282 @@
+{
+  "schema": 1,
+  "generated_at": "2026-12-08T14:17:10.684Z",
+  "themes": [
+    {
+      "id": "linen",
+      "name": "Linen",
+      "author": "Multica",
+      "repo": "multica-ai/multica-theme-sample",
+      "description": "Warm paper tones with ink-brown accents. The sample theme: fork it to start your own.",
+      "modes": [
+        "light",
+        "dark"
+      ],
+      "version": "1.1.0",
+      "tag": "v1.1.0",
+      "package": {
+        "url": "https://github.com/multica-ai/multica-theme-sample/releases/download/v1.1.0/theme.zip",
+        "sha256": "e5fe9e33b6fa739bdb5808cc51b173a49269930bb4198f83f0467d6a6796e53d",
+        "size": 1099
+      },
+      "screenshots": {
+        "light": "screenshots/linen/light-389290688c59.png",
+        "dark": "screenshots/linen/dark-642703eb0054.png"
+      },
+      "updated_at": "2026-11-10T11:22:36Z"
+    },
+    {
+      "id": "flexoki",
+      "name": "Flexoki",
+      "author": "Multica",
+      "repo": "multica-ai/multica-flexoki",
+      "description": "The inky colour scheme for prose and code by Steph Ango: warm paper, black ink, seven accents.",
+      "modes": [
+        "light",
+        "dark"
+      ],
+      "version": "1.0.0",
+      "tag": "v1.0.0",
+      "package": {
+        "url": "https://github.com/multica-ai/multica-flexoki/releases/download/v1.0.0/theme.zip",
+        "sha256": "512b80b6ae0bdd0d4a8563ebe67a37d5fc030db38056d966da499b40a7f6796c",
+        "size": 2337
+      },
+      "screenshots": {
+        "light": "screenshots/flexoki/light-9df309b92891.png",
+        "dark": "screenshots/flexoki/dark-b4fe468e85d5.png"
+      },
+      "updated_at": "2026-11-10T16:12:09Z"
+    },
+    {
+      "id": "ms-dos",
+      "name": "MS-DOS",
+      "author": "Multica",
+      "repo": "multica-ai/multica-microsoft-dos",
+      "description": "The 16-colour DOS look with the IBM VGA font: DOS Shell in light mode, a text-mode screen in dark mode.",
+      "modes": [
+        "light",
+        "dark"
+      ],
+      "version": "1.2.0",
+      "tag": "v1.2.0",
+      "package": {
+        "url": "https://github.com/multica-ai/multica-microsoft-dos/releases/download/v1.2.0/theme.zip",
+        "sha256": "c98b21266c88f4ee2ce7c535f676d9c9f7e7c51c3d512e1a319d46d7a6bffa28",
+        "size": 33902
+      },
+      "screenshots": {
+        "light": "screenshots/ms-dos/light-4c66e35a2156.png",
+        "dark": "screenshots/ms-dos/dark-9314efcc0eb5.png"
+      },
+      "updated_at": "2026-11-11T05:47:24Z"
+    },
+    {
+      "id": "lisa",
+      "name": "Lisa",
+      "author": "Jiayuan Zhang",
+      "repo": "forrestchang/multica-lisa",
+      "description": "The Apple Lisa Office System of 1983: one-bit black and white, the Lisa system font, a dithered desktop, inverted selection and hard drop shadows. Dark mode is inverse video.",
+      "modes": [
+        "light",
+        "dark"
+      ],
+      "version": "1.0.0",
+      "tag": "v1.0.0",
+      "package": {
+        "url": "https://github.com/forrestchang/multica-lisa/releases/download/v1.0.0/theme.zip",
+        "sha256": "51bb9c9071a7d00791bb5d4ea1166130407eb38a64c143d439c6f2539303a456",
+        "size": 68630
+      },
+      "screenshots": {
+        "light": "screenshots/lisa/light-90826fcc9cee.png",
+        "dark": "screenshots/lisa/dark-b6e780a6051e.png"
+      },
+      "updated_at": "2026-11-11T07:40:49Z"
+    },
+    {
+      "id": "atelier",
+      "name": "Atelier Graphite",
+      "author": "lthero",
+      "repo": "lthero-big/multica-theme-atelier",
+      "description": "Warm graphite layers with a single accent dot. Light mode pairs a paper-white page with an ink sidebar and ink code blocks; thirteen options cover accent, density, corners and shapes.",
+      "modes": [
+        "light",
+        "dark"
+      ],
+      "version": "1.0.4",
+      "tag": "v1.0.4",
+      "package": {
+        "url": "https://github.com/lthero-big/multica-theme-atelier/releases/download/v1.0.4/theme.zip",
+        "sha256": "650f94e416e516c28a2650db3ae37a46d20f480f39329e7c669ffc7294d6027c",
+        "size": 5923
+      },
+      "screenshots": {
+        "light": "screenshots/atelier/light-420a0bd0b31d.png",
+        "dark": "screenshots/atelier/dark-8aebb78d343f.png"
+      },
+      "updated_at": "2026-11-16T10:08:28Z"
+    },
+    {
+      "id": "mavericks",
+      "name": "Mavericks",
+      "author": "Jiayuan Zhang",
+      "repo": "forrestchang/multica-mavericks",
+      "description": "OS X 10.9 Mavericks, the last Aqua release: Lucida Grande, a blue-grey source list with Aqua blue selection, gradient push buttons, Finder tag colours and Xcode 5 code colours. Blue or Graphite. Dark mode follows its HUD and Mission Control charcoal.",
+      "modes": [
+        "light",
+        "dark"
+      ],
+      "version": "1.3.0",
+      "tag": "v1.3.0",
+      "package": {
+        "url": "https://github.com/forrestchang/multica-mavericks/releases/download/v1.3.0/theme.zip",
+        "sha256": "3d099b22095556b7f4d5d27d07d5395cb4ad8821e773bae24a0ae3c1b26237a6",
+        "size": 10091
+      },
+      "screenshots": {
+        "light": "screenshots/mavericks/light-0657b87539f2.png",
+        "dark": "screenshots/mavericks/dark-9a5a67cc7efa.png"
+      },
+      "updated_at": "2026-11-25T09:12:53Z"
+    },
+    {
+      "id": "vitesse",
+      "name": "Vitesse",
+      "author": "Multica",
+      "repo": "zwmmm/multica-vitesse",
+      "description": "Anthony Fu's Vitesse color palette for Multica: muted green accents, warm gray text, and Standard, Soft and Black variants.",
+      "modes": [
+        "light",
+        "dark"
+      ],
+      "version": "1.1.1",
+      "tag": "v1.1.1",
+      "package": {
+        "url": "https://github.com/zwmmm/multica-vitesse/releases/download/v1.1.1/theme.zip",
+        "sha256": "e3799eee40e87a70b5ff3875a1d53b7bfd3d1210229b6f04e066f8debb06db42",
+        "size": 2460
+      },
+      "screenshots": {
+        "light": "screenshots/vitesse/light-a24235f39465.png",
+        "dark": "screenshots/vitesse/dark-7c15a8112791.png"
+      },
+      "updated_at": "2026-11-17T14:46:07Z"
+    },
+    {
+      "id": "fatfish-deepsea",
+      "name": "大肥鱼 · 深海",
+      "author": "音不绝",
+      "repo": "l1155665/fatfish-deepsea-theme",
+      "description": "Ocean depth for Multica: sunlit shallows in light mode, a glowing deep sea in dark mode, frosted water-glass panels, and a chubby blue-haired whale girl keeping the bottom-right corner without ever covering text.",
+      "modes": [
+        "light",
+        "dark"
+      ],
+      "version": "0.1.0",
+      "tag": "0.1.0",
+      "package": {
+        "url": "https://github.com/l1155665/fatfish-deepsea-theme/releases/download/0.1.0/theme.zip",
+        "sha256": "027e21a228c4f354cb4207b82e7745c8c29d0e0b74a9641678b8e2c5bdc986d2",
+        "size": 186824
+      },
+      "screenshots": {
+        "light": "screenshots/fatfish-deepsea/light-8a129032c86d.png",
+        "dark": "screenshots/fatfish-deepsea/dark-c3a0b0f29639.png"
+      },
+      "updated_at": "2026-11-18T01:50:04Z"
+    },
+    {
+      "id": "braun",
+      "name": "Braun",
+      "author": "gooyoung",
+      "repo": "gooyoung/multica-theme-braun",
+      "description": "An industrial Multica theme with porcelain and graphite panels, olive selection, and brick-red primary controls.",
+      "modes": [
+        "light",
+        "dark"
+      ],
+      "version": "1.2.8",
+      "tag": "v1.2.8",
+      "package": {
+        "url": "https://github.com/gooyoung/multica-theme-braun/releases/download/v1.2.8/theme.zip",
+        "sha256": "4561e4908770db83ac015224bf83f57c2d47ece181f74520e5193f955d878d71",
+        "size": 30597
+      },
+      "screenshots": {
+        "light": "screenshots/braun/light-0423e9db3afd.png",
+        "dark": "screenshots/braun/dark-4fbb52496988.png"
+      },
+      "updated_at": "2026-11-23T09:02:48Z"
+    },
+    {
+      "id": "fathom",
+      "name": "Fathom",
+      "author": "Jiayuan Zhang",
+      "repo": "forrestchang/multica-theme-fathom",
+      "description": "Deep-ocean blue: an ocean frame with a pixel-art sea, spruce on the shore and sails along the bottom bar, white pages, navy terminal code blocks, and a night sea with a glowing moon in dark mode.",
+      "modes": [
+        "light",
+        "dark"
+      ],
+      "version": "2.0.0",
+      "tag": "v2.0.0",
+      "package": {
+        "url": "https://github.com/forrestchang/multica-theme-fathom/releases/download/v2.0.0/theme.zip",
+        "sha256": "850694ca538c3ffc7a8664d19d16e3cd0065ae0149b0294b4554079d6ef8d8ba",
+        "size": 64019
+      },
+      "screenshots": {
+        "light": "screenshots/fathom/light-60855306423e.png",
+        "dark": "screenshots/fathom/dark-55f6bdd383f5.png"
+      },
+      "updated_at": "2026-11-21T09:38:48Z"
+    },
+    {
+      "id": "cobalt",
+      "name": "Cobalt",
+      "author": "Seeridia",
+      "repo": "Seeridia/multica-theme-cobalt",
+      "description": "A Multica theme with cobalt-blue actions, cool neutral surfaces, and light and dark modes.",
+      "modes": [
+        "light",
+        "dark"
+      ],
+      "version": "1.0.0",
+      "tag": "v1.0.0",
+      "package": {
+        "url": "https://github.com/Seeridia/multica-theme-cobalt/releases/download/v1.0.0/theme.zip",
+        "sha256": "eff0785b7607acad6d8c4b6b5eba46842920d085c9b63465bff50855ef7d1d1e",
+        "size": 1825
+      },
+      "screenshots": {
+        "light": "screenshots/cobalt/light-ea3de4c45d19.png",
+        "dark": "screenshots/cobalt/dark-df989973b3a9.png"
+      },
+      "updated_at": "2026-11-22T05:47:21Z"
+    },
+    {
+      "id": "niltavi",
+      "name": "Niltavi",
+      "author": "YarinZ",
+      "repo": "yarin-zhang/multica-theme-niltavi",
+      "description": "Warm paper and forest ink with a niltava-blue accent, hairlines instead of shadows. Follows the Niltavi UI palette in light and dark.",
+      "modes": [
+        "light",
+        "dark"
+      ],
+      "version": "1.0.0",
+      "tag": "v1.0.0",
+      "package": {
+        "url": "https://github.com/yarin-zhang/multica-theme-niltavi/releases/download/v1.0.0/theme.zip",
+        "sha256": "f41e48ae04c9422b2ca65138fe76cfdb745e60dee971781832ad687449650c83",
+        "size": 42003
+      },
+      "screenshots": {
+        "light": "screenshots/niltavi/light-00a12fa92142.png",
+        "dark": "screenshots/niltavi/dark-f77275e88619.png"
+      },
+      "updated_at": "2026-12-07T05:51:01Z"
+    }
+  ]
+}

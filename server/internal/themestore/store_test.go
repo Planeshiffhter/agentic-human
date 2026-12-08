@@ -106,6 +106,26 @@ func newStore(t *testing.T, r *registry, now *time.Time) *Store {
 	return store
 }
 
+func TestDefaultRegistryReadsVendoredIndexAndScreenshot(t *testing.T) {
+	t.Parallel()
+	store, err := New(Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	themes, err := store.Themes(t.Context())
+	if err != nil || len(themes) == 0 {
+		t.Fatalf("vendored registry listed %d themes: %v", len(themes), err)
+	}
+	for _, theme := range themes {
+		for mode := range theme.Screenshots {
+			body, contentType, err := store.Screenshot(t.Context(), theme.ID, mode)
+			if err != nil || len(body) == 0 || !strings.HasPrefix(contentType, "image/") {
+				t.Fatalf("vendored screenshot %s/%s: %d bytes, %q, %v", theme.ID, mode, len(body), contentType, err)
+			}
+		}
+	}
+}
+
 func TestThemesCachesTheIndexAndServesStaleCopyWhenTheRegistryIsDown(t *testing.T) {
 	r := newRegistry(t)
 	now := time.Unix(0, 0)

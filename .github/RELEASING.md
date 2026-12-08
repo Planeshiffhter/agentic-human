@@ -4,8 +4,7 @@
 
 Release from a reviewed commit on `main` by creating and pushing a new semantic
 version tag such as `v0.18.4`. The Release workflow intentionally has no manual
-trigger: a tag push is the only event that can publish binaries, Homebrew
-formulae, and container images.
+trigger. The `ENABLE_RELEASES` repository variable must be exactly `true` for an explicit version tag push to run the release publishers. A push to `main` runs ordinary CI and creates no tags.
 
 The verification job runs the Go tests and `govulncheck` before any publishing
 job starts. The vulnerability scan is fail-closed by default.
@@ -51,8 +50,7 @@ use `go version -m <binary>` when auditing a downloaded release artifact.
 
 GoReleaser publishes a public release with `make_latest: false`. Installed stable
 clients and CLI entry points that read Latest keep using the previous complete
-version while Desktop artifacts are uploading. Homebrew continues to publish
-normally because CLI archives are already public; container tags are independent.
+version while Desktop artifacts are uploading. Container tags are independent.
 The release page and GitHub notifications can show the new release before promotion.
 
 `.github/workflows/promote-release.yml` is the only entry point for changing
@@ -61,7 +59,7 @@ After the manual macOS release has signed, notarized, verified, and uploaded bot
 architectures, the release-desktop skill dispatches the same workflow:
 
 ```bash
-gh workflow run promote-release.yml --repo multica-ai/multica --ref main -f tag=vX.Y.Z
+gh workflow run promote-release.yml --repo Planeshiffhter/agentic-human --ref main -f tag=vX.Y.Z
 ```
 
 The workflow uses the reviewed validator from `main`, not executable code from the

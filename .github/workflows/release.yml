@@ -23,7 +23,7 @@ jobs:
   verify:
     # Every publisher depends on this job. The canonical repository owns the
     # release, image, chart, and desktop artifact pipelines.
-    if: github.repository == 'multica-ai/multica'
+    if: github.repository == 'Planeshiffhter/agentic-human' && vars.ENABLE_RELEASES == 'true' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     outputs:
       tag_name: ${{ steps.release_meta.outputs.tag_name }}
@@ -86,12 +86,7 @@ jobs:
 
   release:
     needs: verify
-    # Only run on the canonical upstream repo. Forks don't have the
-    # HOMEBREW_TAP_GITHUB_TOKEN secret and should not be publishing to
-    # `multica-ai/homebrew-tap` anyway. Without this guard, every fork's
-    # tag push fails this job (401 against the upstream tap), which makes
-    # downstream CI go red without affecting the actual artifact pipeline.
-    if: github.repository == 'multica-ai/multica'
+    if: github.repository == 'Planeshiffhter/agentic-human' && vars.ENABLE_RELEASES == 'true' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -148,7 +143,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository_owner }}/multica-backend
+          images: ghcr.io/${{ github.repository_owner }}/agentic-human-backend
           labels: |
             org.opencontainers.image.title=Multica Backend
             org.opencontainers.image.description=Multica self-hosted backend
@@ -177,7 +172,7 @@ jobs:
           build-args: |
             VERSION=${{ needs.verify.outputs.tag_name }}
             COMMIT=${{ github.sha }}
-          outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/multica-backend,push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/agentic-human-backend,push-by-digest=true,name-canonical=true,push=true
 
       - name: Export digest
         run: |
@@ -214,7 +209,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository_owner }}/multica-backend
+          images: ghcr.io/${{ github.repository_owner }}/agentic-human-backend
           flavor: |
             latest=false
           tags: |
@@ -237,12 +232,12 @@ jobs:
           while IFS= read -r tag; do tag_args+=(-t "$tag"); done <<< "$tags"
           digests=(*)
           docker buildx imagetools create \
-            "${tag_args[@]}" "${digests[@]/#/ghcr.io/${{ github.repository_owner }}/multica-backend@sha256:}"
+            "${tag_args[@]}" "${digests[@]/#/ghcr.io/${{ github.repository_owner }}/agentic-human-backend@sha256:}"
 
       - name: Inspect image
         run: |
           docker buildx imagetools inspect \
-            ghcr.io/${{ github.repository_owner }}/multica-backend:${{ steps.meta.outputs.version }}
+            ghcr.io/${{ github.repository_owner }}/agentic-human-backend:${{ steps.meta.outputs.version }}
 
   docker-web-build:
     needs: verify
@@ -268,7 +263,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository_owner }}/multica-web
+          images: ghcr.io/${{ github.repository_owner }}/agentic-human-web
           labels: |
             org.opencontainers.image.title=Multica Web
             org.opencontainers.image.description=Multica self-hosted web frontend
@@ -297,7 +292,7 @@ jobs:
           build-args: |
             REMOTE_API_URL=http://backend:8080
             NEXT_PUBLIC_APP_VERSION=${{ needs.verify.outputs.tag_name }}
-          outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/multica-web,push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/agentic-human-web,push-by-digest=true,name-canonical=true,push=true
 
       - name: Export digest
         run: |
@@ -334,7 +329,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository_owner }}/multica-web
+          images: ghcr.io/${{ github.repository_owner }}/agentic-human-web
           flavor: |
             latest=false
           tags: |
@@ -357,12 +352,12 @@ jobs:
           while IFS= read -r tag; do tag_args+=(-t "$tag"); done <<< "$tags"
           digests=(*)
           docker buildx imagetools create \
-            "${tag_args[@]}" "${digests[@]/#/ghcr.io/${{ github.repository_owner }}/multica-web@sha256:}"
+            "${tag_args[@]}" "${digests[@]/#/ghcr.io/${{ github.repository_owner }}/agentic-human-web@sha256:}"
 
       - name: Inspect image
         run: |
           docker buildx imagetools inspect \
-            ghcr.io/${{ github.repository_owner }}/multica-web:${{ steps.meta.outputs.version }}
+            ghcr.io/${{ github.repository_owner }}/agentic-human-web:${{ steps.meta.outputs.version }}
 
   docker-collab-build:
     needs: verify
@@ -388,7 +383,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository_owner }}/multica-collab
+          images: ghcr.io/${{ github.repository_owner }}/agentic-human-collab
           labels: |
             org.opencontainers.image.title=Multica Collab
             org.opencontainers.image.description=Multica live co-editing service for Workspace Docs
@@ -414,7 +409,7 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=release-collab-${{ env.PLATFORM_PAIR }}
           cache-to: type=gha,mode=max,scope=release-collab-${{ env.PLATFORM_PAIR }}
-          outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/multica-collab,push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/agentic-human-collab,push-by-digest=true,name-canonical=true,push=true
 
       - name: Export digest
         run: |
@@ -451,7 +446,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository_owner }}/multica-collab
+          images: ghcr.io/${{ github.repository_owner }}/agentic-human-collab
           flavor: |
             latest=false
           tags: |
@@ -474,17 +469,17 @@ jobs:
           while IFS= read -r tag; do tag_args+=(-t "$tag"); done <<< "$tags"
           digests=(*)
           docker buildx imagetools create \
-            "${tag_args[@]}" "${digests[@]/#/ghcr.io/${{ github.repository_owner }}/multica-collab@sha256:}"
+            "${tag_args[@]}" "${digests[@]/#/ghcr.io/${{ github.repository_owner }}/agentic-human-collab@sha256:}"
 
       - name: Inspect image
         run: |
           docker buildx imagetools inspect \
-            ghcr.io/${{ github.repository_owner }}/multica-collab:${{ steps.meta.outputs.version }}
+            ghcr.io/${{ github.repository_owner }}/agentic-human-collab:${{ steps.meta.outputs.version }}
 
   helm-chart:
     # The chart's collab image defaults to the same tag, so it waits for it too.
     needs: [verify, docker-backend-merge, docker-web-merge, docker-collab-merge]
-    if: github.repository == 'multica-ai/multica'
+    if: github.repository == 'Planeshiffhter/agentic-human' && vars.ENABLE_RELEASES == 'true' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     concurrency:
       group: release-helm-chart-${{ github.ref }}

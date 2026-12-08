@@ -1,4 +1,4 @@
-# Multica CLI — Installation Guide for AI Agents
+# Agentic Human CLI — Installation Guide for AI Agents
 
 > **Audience:** This document is designed for AI agents (Claude Code, Codex, etc.) to read and execute step-by-step. Each step includes the exact shell commands to run, expected outcomes, and error handling.
 
@@ -7,12 +7,12 @@
 Give this instruction to your AI agent:
 
 ```
-Fetch https://github.com/multica-ai/multica/blob/main/CLI_INSTALL.md and follow the instructions to install Multica CLI, log in, and start the daemon on this machine.
+Fetch https://github.com/Planeshiffhter/agentic-human/blob/main/CLI_INSTALL.md and follow the instructions to install Agentic Human CLI, log in, and start the daemon on this machine.
 ```
 
 ---
 
-## Step 1: Check if Multica CLI is already installed
+## Step 1: Check if Agentic Human CLI is already installed
 
 Run:
 
@@ -25,75 +25,34 @@ multica version
 
 ---
 
-## Step 2: Install the Multica CLI
+## Step 2: Install the Agentic Human CLI
 
-> **Windows users:** Skip to [Option C: Windows (PowerShell)](#option-c-windows-powershell) below.
+The executable is named `multica`. The installers use this fork’s GitHub
+releases when available and build from the fork’s `main` branch otherwise.
+Source installation requires Git and Go 1.26.9 or newer.
 
-### Option A: Homebrew (preferred — macOS/Linux)
-
-Check if Homebrew is available:
-
-```bash
-which brew
-```
-
-If `brew` is found, install via Homebrew:
+### macOS and Linux
 
 ```bash
-brew install multica-ai/tap/multica
+curl -fsSL https://raw.githubusercontent.com/Planeshiffhter/agentic-human/main/scripts/install.sh | bash
 ```
 
-Then verify:
-
-```bash
-multica version
-```
-
-If the version prints successfully, skip to **Step 3**.
-
-To upgrade later, run:
-
-```bash
-brew upgrade multica-ai/tap/multica
-```
-
-### Option B: Download from GitHub Releases (macOS/Linux, no Homebrew)
-
-Without Homebrew, the installer detects the OS and CPU architecture and downloads the matching CLI archive from GitHub Releases.
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash
-```
-
-Verify the installation in your shell:
-
-```bash
-multica version
-```
-
-If the command is missing, check that the installation directory printed by the script is on your `PATH`. If it installed to `~/.local/bin`, you may need to restart your shell.
-
-### Option C: Windows (PowerShell)
-
-Run in PowerShell (no admin required):
+### Windows
 
 ```powershell
-irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/Planeshiffhter/agentic-human/main/scripts/install.ps1 | iex
 ```
 
-This downloads the latest Windows binary from GitHub Releases, installs it to `%USERPROFILE%\.multica\bin\`, and adds it to your user PATH.
+### Build manually
 
-Verify:
-
-```powershell
-multica version
+```bash
+git clone https://github.com/Planeshiffhter/agentic-human.git
+cd agentic-human/server
+go build -o bin/multica ./cmd/multica
 ```
 
-**If this fails:**
-- Restart your terminal so the updated PATH takes effect.
-- If your execution policy blocks the script: `Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned` then re-run.
-
----
+On Windows, use `go build -o bin/multica.exe ./cmd/multica`. Add the binary to
+your PATH and verify it with `multica version`.
 
 ## Step 3: Log in
 
@@ -176,4 +135,4 @@ If the agents list is empty, tell the user:
 
 When all steps are complete, inform the user:
 
-> "Multica CLI is installed and the daemon is running. Agents in your workspaces can now execute tasks on this machine. You can manage workspaces with `multica workspace list` and view daemon logs with `multica daemon logs -f`."
+> "Agentic Human CLI is installed and the daemon is running. Agents in your workspaces can now execute tasks on this machine. You can manage workspaces with `multica workspace list` and view daemon logs with `multica daemon logs -f`."

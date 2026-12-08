@@ -241,17 +241,13 @@ describe("PostHog retention", () => {
 
   it("reads the same variables as the Go server", () => {
     expect(aiVisitPostHogConfig({})).toBeNull();
-    expect(aiVisitPostHogConfig({ POSTHOG_API_KEY: "phc_test", ANALYTICS_DISABLED: "TRUE" })).toBeNull();
-    expect(aiVisitPostHogConfig({ POSTHOG_API_KEY: " phc_test " })).toEqual({
-      apiKey: "phc_test",
-      host: "https://us.i.posthog.com",
-      environment: "dev",
-    });
+    expect(aiVisitPostHogConfig({ POSTHOG_API_KEY: "phc_test", POSTHOG_HOST: config.host, ANALYTICS_DISABLED: "TRUE" })).toBeNull();
+    expect(aiVisitPostHogConfig({ POSTHOG_API_KEY: " phc_test " })).toBeNull();
     expect(
       aiVisitPostHogConfig({ POSTHOG_API_KEY: "phc_test", POSTHOG_HOST: "https://eu.i.posthog.com/", APP_ENV: "prod" }),
     ).toEqual(config);
     expect(
-      aiVisitPostHogConfig({ POSTHOG_API_KEY: "phc_test", ANALYTICS_ENVIRONMENT: "staging", APP_ENV: "production" })
+      aiVisitPostHogConfig({ POSTHOG_API_KEY: "phc_test", POSTHOG_HOST: config.host, ANALYTICS_ENVIRONMENT: "staging", APP_ENV: "production" })
         ?.environment,
     ).toBe("staging");
   });
@@ -301,11 +297,11 @@ describe("PostHog retention", () => {
     const waitUntil = vi.fn();
 
     reportAiVisit(record, { env: {}, waitUntil, fetch: fetchMock });
-    reportAiVisit(null, { env: { POSTHOG_API_KEY: "phc_test" }, waitUntil, fetch: fetchMock });
+    reportAiVisit(null, { env: { POSTHOG_API_KEY: "phc_test", POSTHOG_HOST: config.host }, waitUntil, fetch: fetchMock });
     expect(waitUntil).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();
 
-    reportAiVisit(record, { env: { POSTHOG_API_KEY: "phc_test" }, waitUntil, fetch: fetchMock });
+    reportAiVisit(record, { env: { POSTHOG_API_KEY: "phc_test", POSTHOG_HOST: config.host }, waitUntil, fetch: fetchMock });
     expect(waitUntil).toHaveBeenCalledWith(expect.any(Promise));
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(console.info).toHaveBeenCalledTimes(2);

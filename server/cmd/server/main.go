@@ -329,7 +329,7 @@ func main() {
 	logger.Init()
 	// Read the opt-out before constructing any telemetry dependency. In the
 	// disabled case no collector or HTTP client is ever created.
-	telemetryConfig := selfhosttelemetry.ConfigFromDoNotTrack(os.Getenv("DO_NOT_TRACK"))
+	telemetryConfig := selfhosttelemetry.ConfigFromEnv(os.Getenv("DO_NOT_TRACK"), os.Getenv("MULTICA_SELFHOST_TELEMETRY_URL"))
 	selfhosttelemetry.LogStartupStatus(slog.Default(), telemetryConfig)
 	// Warn about missing configuration
 	if err := jwtSecretBootError(os.Getenv("JWT_SECRET"), os.Getenv("APP_ENV")); err != nil {

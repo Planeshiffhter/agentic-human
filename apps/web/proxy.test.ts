@@ -398,9 +398,10 @@ describe("proxy AI visit log", () => {
     expect(loggedLines(info)).toEqual([expect.objectContaining({ path: "/llms.txt", agent: "ClaudeBot" })]);
   });
 
-  it("retains visits in PostHog after the response when a key is configured", () => {
+  it("retains visits in PostHog after the response when a key and host are configured", () => {
     vi.spyOn(console, "info").mockImplementation(() => {});
     vi.stubEnv("POSTHOG_API_KEY", "phc_test");
+    vi.stubEnv("POSTHOG_HOST", "https://posthog.example.com");
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
     const waitUntil = vi.fn();
     try {
@@ -410,7 +411,7 @@ describe("proxy AI visit log", () => {
       vi.unstubAllEnvs();
     }
     expect(waitUntil).toHaveBeenCalledWith(expect.any(Promise));
-    expect(fetchMock).toHaveBeenCalledWith("https://us.i.posthog.com/batch/", expect.anything());
+    expect(fetchMock).toHaveBeenCalledWith("https://posthog.example.com/batch/", expect.anything());
   });
 
   it("records the redirect status the proxy answers with", () => {

@@ -13,7 +13,7 @@
 # Usage:
 #   cp .env.example .env
 #   # Edit .env — generate JWT_SECRET with `openssl rand -hex 32` (required)
-#   docker compose -f docker-compose.selfhost.yml up -d
+#   docker compose -f docker-compose.selfhost.yml up -d --build
 #
 # Frontend: http://localhost:${FRONTEND_PORT:-3000}
 # Backend:  http://localhost:${BACKEND_PORT:-${API_PORT:-${SERVER_PORT:-${PORT:-8080}}}}
@@ -55,7 +55,15 @@ services:
       retries: 5
 
   backend:
-    image: ${MULTICA_BACKEND_IMAGE:-ghcr.io/multica-ai/multica-backend}:${MULTICA_IMAGE_TAG:-latest}
+    image: ${MULTICA_BACKEND_IMAGE:-ghcr.io/planeshiffhter/agentic-human-backend}:${MULTICA_IMAGE_TAG:-latest}
+    pull_policy: build
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        VERSION: ${VERSION:-dev}
+        COMMIT: ${COMMIT:-unknown}
+        DATE: ${DATE:-unknown}
     depends_on:
       postgres:
         condition: service_healthy
@@ -82,7 +90,7 @@ services:
       FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:3000}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
-      RESEND_FROM_EMAIL: ${RESEND_FROM_EMAIL:-noreply@multica.ai}
+      RESEND_FROM_EMAIL: ${RESEND_FROM_EMAIL:-noreply@example.com}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-25}
       SMTP_USERNAME: ${SMTP_USERNAME:-}
@@ -124,6 +132,11 @@ services:
       DISABLE_WORKSPACE_CREATION: ${DISABLE_WORKSPACE_CREATION:-}
       WORKSPACE_CREATION_ALLOWED_EMAILS: ${WORKSPACE_CREATION_ALLOWED_EMAILS:-}
       DO_NOT_TRACK: ${DO_NOT_TRACK:-}
+      MULTICA_SELFHOST_TELEMETRY_URL: ${MULTICA_SELFHOST_TELEMETRY_URL:-}
+      POSTHOG_API_KEY: ${POSTHOG_API_KEY:-}
+      POSTHOG_HOST: ${POSTHOG_HOST:-}
+      ANALYTICS_DISABLED: ${ANALYTICS_DISABLED:-}
+      ANALYTICS_ENVIRONMENT: ${ANALYTICS_ENVIRONMENT:-}
       # Managed Cloud stays off for self-hosting. All managed Cloud clients use
       # this single URL when it is configured.
       MULTICA_CLOUD_URL: ${MULTICA_CLOUD_URL:-}
@@ -276,7 +289,11 @@ services:
   # /collab WebSocket, so it publishes no port. Every open doc lives in this
   # process's memory: run exactly one.
   collab:
-    image: ${MULTICA_COLLAB_IMAGE:-ghcr.io/multica-ai/multica-collab}:${MULTICA_IMAGE_TAG:-latest}
+    image: ${MULTICA_COLLAB_IMAGE:-ghcr.io/planeshiffhter/agentic-human-collab}:${MULTICA_IMAGE_TAG:-latest}
+    pull_policy: build
+    build:
+      context: .
+      dockerfile: Dockerfile.collab
     profiles: ["collab"]
     depends_on:
       - backend
@@ -293,7 +310,13 @@ services:
     restart: unless-stopped
 
   frontend:
-    image: ${MULTICA_WEB_IMAGE:-ghcr.io/multica-ai/multica-web}:${MULTICA_IMAGE_TAG:-latest}
+    image: ${MULTICA_WEB_IMAGE:-ghcr.io/planeshiffhter/agentic-human-web}:${MULTICA_IMAGE_TAG:-latest}
+    pull_policy: build
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+      args:
+        NEXT_PUBLIC_APP_VERSION: ${VERSION:-dev}
     depends_on:
       - backend
     ports:
@@ -305,6 +328,10 @@ services:
       NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-}
       NEXT_PUBLIC_WS_URL: ${NEXT_PUBLIC_WS_URL:-}
       GOOGLE_ANALYTICS_ID: ${GOOGLE_ANALYTICS_ID:-}
+      POSTHOG_API_KEY: ${POSTHOG_API_KEY:-}
+      POSTHOG_HOST: ${POSTHOG_HOST:-}
+      ANALYTICS_DISABLED: ${ANALYTICS_DISABLED:-}
+      ANALYTICS_ENVIRONMENT: ${ANALYTICS_ENVIRONMENT:-}
     restart: unless-stopped
 
 volumes:

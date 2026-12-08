@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   promote:
-    if: github.repository == 'multica-ai/multica'
+    if: github.repository == 'Planeshiffhter/agentic-human' && vars.ENABLE_RELEASES == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
@@ -41,5 +41,5 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ inputs.tag }}
-          GH_REPO: multica-ai/multica
+          GH_REPO: ${{ github.repository }}
         run: node scripts/promote-release.mjs

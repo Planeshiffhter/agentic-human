@@ -44,7 +44,7 @@ afterEach(() => {
 describe("initAnalytics super-properties", () => {
   it("registers client_type and app_version after posthog.init", async () => {
     const { analytics, posthog } = await loadModule();
-    analytics.initAnalytics({ key: "k", host: "", appVersion: "1.2.3" });
+    analytics.initAnalytics({ key: "k", host: "https://posthog.example.com", appVersion: "1.2.3" });
     expect(posthog.register).toHaveBeenCalledWith({
       client_type: "web",
       app_version: "1.2.3",
@@ -56,7 +56,7 @@ describe("initAnalytics super-properties", () => {
 
   it("omits app_version when not provided", async () => {
     const { analytics, posthog } = await loadModule();
-    analytics.initAnalytics({ key: "k", host: "" });
+    analytics.initAnalytics({ key: "k", host: "https://posthog.example.com" });
     expect(posthog.register).toHaveBeenCalledWith({
       client_type: "web",
       environment: "dev",
@@ -68,7 +68,7 @@ describe("initAnalytics super-properties", () => {
   it("detects desktop when window.electron is present", async () => {
     vi.stubGlobal("window", { electron: {} });
     const { analytics, posthog } = await loadModule();
-    analytics.initAnalytics({ key: "k", host: "" });
+    analytics.initAnalytics({ key: "k", host: "https://posthog.example.com" });
     expect(posthog.register).toHaveBeenCalledWith({
       client_type: "desktop",
       environment: "dev",
@@ -81,7 +81,7 @@ describe("initAnalytics super-properties", () => {
 describe("resetAnalytics", () => {
   it("re-registers super-properties after reset so subsequent events keep client_type", async () => {
     const { analytics, posthog } = await loadModule();
-    analytics.initAnalytics({ key: "k", host: "", appVersion: "1.2.3" });
+    analytics.initAnalytics({ key: "k", host: "https://posthog.example.com", appVersion: "1.2.3" });
     posthog.register.mockClear();
 
     analytics.resetAnalytics();
@@ -116,7 +116,7 @@ describe("captureException", () => {
     expect(posthog.captureException).not.toHaveBeenCalled();
 
     // Init flushes the buffer in order.
-    analytics.initAnalytics({ key: "k", host: "" });
+    analytics.initAnalytics({ key: "k", host: "https://posthog.example.com" });
     expect(posthog.captureException).toHaveBeenCalledTimes(1);
     expect(posthog.captureException).toHaveBeenCalledWith(
       err,
@@ -126,7 +126,7 @@ describe("captureException", () => {
 
   it("sends immediately once initialized", async () => {
     const { analytics, posthog } = await loadModule();
-    analytics.initAnalytics({ key: "k", host: "" });
+    analytics.initAnalytics({ key: "k", host: "https://posthog.example.com" });
     posthog.captureException.mockClear();
 
     const err = new Error("later");
@@ -185,7 +185,7 @@ describe("before_send $exception pipeline", () => {
 
   it("redacts the message, then drops repeats past the per-fingerprint limit", async () => {
     const { analytics, posthog } = await loadModule();
-    analytics.initAnalytics({ key: "k", host: "" });
+    analytics.initAnalytics({ key: "k", host: "https://posthog.example.com" });
     const beforeSend = getBeforeSend(posthog);
 
     const first = beforeSend(excEvent()) as { properties: { $exception_list: Array<{ value: string }> } };
@@ -200,7 +200,7 @@ describe("before_send $exception pipeline", () => {
 
   it("passes non-$exception events through untouched", async () => {
     const { analytics, posthog } = await loadModule();
-    analytics.initAnalytics({ key: "k", host: "" });
+    analytics.initAnalytics({ key: "k", host: "https://posthog.example.com" });
     const beforeSend = getBeforeSend(posthog);
 
     const evt = { event: "$pageview", properties: { $current_url: "/acme/issues" } };

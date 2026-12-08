@@ -13,7 +13,7 @@ type UpdateState =
   | { status: "ready"; version: string };
 
 function changelogUrl(version: string): string {
-  return `https://multica.ai/changelog#release-${version.replace(/\./g, "-")}`;
+  return `https://github.com/Planeshiffhter/agentic-human/releases/tag/v${encodeURIComponent(version.replace(/^v/, ""))}`;
 }
 
 export function UpdateNotification() {

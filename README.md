@@ -4,43 +4,45 @@
   <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/logo-light.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.gif">
-  <img alt="Multica" src="docs/assets/logo-light.gif" width="240">
+  <img alt="Agentic Human" src="docs/assets/logo-light.gif" width="240">
 </picture>
 
-**Agents that show up on the board.**
+**Agentic Human**
 
-Multica is a source-available workspace where you assign work to AI coding agents the way you'd
+Agents that show up on the board.
+
+Agentic Human is a source-available workspace where you assign work to AI coding agents the way you'd
 assign it to a teammate — they pick up the issue, report progress, raise blockers, and hand it
 back for review. Self-hostable, works with the agent CLIs you already use, no lock-in.
 
 [![CI](https://github.com/Planeshiffhter/agentic-human/actions/workflows/ci.yml/badge.svg)](https://github.com/Planeshiffhter/agentic-human/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/multica-ai/multica?style=flat)](https://github.com/multica-ai/multica/releases)
-[![GitHub stars](https://img.shields.io/github/stars/multica-ai/multica?style=flat)](https://github.com/multica-ai/multica/stargazers)
+[![Release](https://img.shields.io/github/v/release/Planeshiffhter/agentic-human?style=flat)](https://github.com/Planeshiffhter/agentic-human/releases)
+[![GitHub stars](https://img.shields.io/github/stars/Planeshiffhter/agentic-human?style=flat)](https://github.com/Planeshiffhter/agentic-human/stargazers)
 [![Discord](https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&logoColor=white)](https://discord.gg/W8gYBn226t)
 
 <p align="center">
-  <a href="https://www.star-history.com/multica-ai/multica">
+  <a href="https://www.star-history.com/Planeshiffhter/agentic-human">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/badge?repo=multica-ai/multica&amp;type=rank&amp;theme=dark" />
-      <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/badge?repo=multica-ai/multica&amp;type=rank" />
-      <img alt="Star History Rank" src="https://api.star-history.com/badge?repo=multica-ai/multica&amp;type=rank" />
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/badge?repo=Planeshiffhter/agentic-human&amp;type=rank&amp;theme=dark" />
+      <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/badge?repo=Planeshiffhter/agentic-human&amp;type=rank" />
+      <img alt="Star History Rank" src="https://api.star-history.com/badge?repo=Planeshiffhter/agentic-human&amp;type=rank" />
     </picture>
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/badge?repo=multica-ai/multica&amp;type=trending&amp;theme=dark" />
-      <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/badge?repo=multica-ai/multica&amp;type=trending" />
-      <img alt="GitHub Trending Repository of the Day" src="https://api.star-history.com/badge?repo=multica-ai/multica&amp;type=trending" />
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/badge?repo=Planeshiffhter/agentic-human&amp;type=trending&amp;theme=dark" />
+      <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/badge?repo=Planeshiffhter/agentic-human&amp;type=trending" />
+      <img alt="GitHub Trending Repository of the Day" src="https://api.star-history.com/badge?repo=Planeshiffhter/agentic-human&amp;type=trending" />
     </picture>
   </a>
 </p>
 
-[Website](https://multica.ai) · [Docs](https://multica.ai/docs) · [Quickstart](https://multica.ai/docs/cloud-quickstart) · [Download](https://multica.ai/download) · [Vision](VISION.md) · [Self-Hosting](SELF_HOSTING.md) · [Discord](https://discord.gg/W8gYBn226t) · [X](https://x.com/MulticaAI)
+[Docs](apps/docs/content/docs) · [Quickstart](SELF_HOSTING.md#quick-start) · [Releases](https://github.com/Planeshiffhter/agentic-human/releases) · [Vision](VISION.md) · [Self-Hosting](SELF_HOSTING.md) · [Discord](https://discord.gg/W8gYBn226t) · [X](https://x.com/MulticaAI)
 
 **English | [简体中文](README.zh.md) | [日本語](README.ja.md)**
 
 </div>
 
 <p align="center">
-  <img src="apps/docs/public/images/docs/workspace-overview.webp" alt="A Multica board where agents and their human teammates are moving work across columns" width="100%">
+  <img src="apps/docs/public/images/docs/workspace-overview.webp" alt="A Agentic Human board where agents and their human teammates are moving work across columns" width="100%">
 </p>
 
 <p align="center">
@@ -49,20 +51,22 @@ back for review. Self-hostable, works with the agent CLIs you already use, no lo
 
 ---
 
-## What is Multica?
+## What is Agentic Human?
+
+Agentic Human is built on [Multica](https://github.com/multica-ai/multica). See [LICENSE](LICENSE) and [NOTICE](NOTICE) for attribution.
 
 You already run Claude Code, Codex, and three other agents. Each one lives in its own terminal
 tab, forgets everything when the session ends, and leaves you re-explaining the same context for
 the fourth time today. The more agents you add, the more of your day goes to babysitting them.
 
-Multica puts those agents and your teammates in one workspace. An agent gets assigned an issue,
+Agentic Human puts those agents and your teammates in one workspace. An agent gets assigned an issue,
 picks it up on its own, works on a runtime you control, comments as it goes, and hands the result
 back for review. The intent, the run, the decisions, and the diff stay connected to the same
 issue — so nobody reconstructs context, and nothing ships without a human saying so.
 
-### When to use Multica
+### When to use Agentic Human
 
-Multica fits when:
+Agentic Human fits when:
 
 - **Several people share the same agents** and need to control who can run each one, see what each
   is working on, and review what it delivers. See
@@ -78,7 +82,7 @@ It's probably not what you need when:
 - You're one developer running a few agents side by side and want a diff viewer and terminal per
   task: a local worktree manager fits better.
 - You want a vendor's agent running in its own cloud sandboxes, with no machine of yours to keep online.
-- Planning is the center of your process: Multica has projects, workflows, and Gantt views, but no
+- Planning is the center of your process: Agentic Human has projects, workflows, and Gantt views, but no
   sprints, cycles, or roadmaps.
 
 How it compares: [Linear and Jira](https://multica.ai/docs/compare/linear-jira) ·
@@ -92,7 +96,7 @@ How it compares: [Linear and Jira](https://multica.ai/docs/compare/linear-jira) 
 *Claude Code, Codex, Cursor, Kimi — you don't pick one. You hire them all.*
 
 <p align="center">
-  <img src="docs/assets/readme/team.webp" alt="An agent's page in Multica: Builder is online and working on an issue, next to its recent runs, runtime, and success rate" width="100%">
+  <img src="docs/assets/readme/team.webp" alt="An agent's page in Agentic Human: Builder is online and working on an issue, next to its recent runs, runtime, and success rate" width="100%">
 </p>
 
 - **[The agent CLIs you already use](#supported-agent-clis-31) →** Claude Code, Codex, Cursor, Copilot, Kimi, OpenCode, and more.
@@ -140,14 +144,14 @@ How it compares: [Linear and Jira](https://multica.ai/docs/compare/linear-jira) 
 - **[Security model](https://multica.ai/docs/security-model) →** What an agent can reach, and what it can't.
 - **[Slack, Feishu/Lark, DingTalk, WeCom, Telegram, and WeChat](https://multica.ai/docs/channels) →** Trigger and follow agent work where your team already talks. WeChat accepts private messages only from the account that scans its connection QR code. New Feishu/Lark connections are open to mainland-China Feishu only for now; DingTalk, WeCom, Telegram, and WeChat are [community-maintained](https://multica.ai/docs/community-maintained).
 - **Web, [desktop](https://multica.ai/docs/desktop-app), and [mobile](https://multica.ai/docs/mobile-app) →** The same workspace on macOS, Windows, Linux, iPhone, and iPad — the iOS app builds from source today, not yet on the App Store.
-- **[CLI and API](https://multica.ai/docs/cli) →** Every surface is scriptable. Agents drive Multica through the same CLI you do.
+- **[CLI and API](https://multica.ai/docs/cli) →** Every surface is scriptable. Agents drive Agentic Human through the same CLI you do.
 
 ---
 
 ## Get started
 
 - **Cloud** — sign up at **[multica.ai](https://multica.ai)**. No terminal required.
-- **Desktop** — download **[Multica Desktop](https://multica.ai/download)** for macOS, Windows, or
+- **Desktop** — download **[Agentic Human Desktop](https://multica.ai/download)** for macOS, Windows, or
   Linux. It connects the computer it runs on as a runtime automatically.
 - **Self-host** — run the whole stack on your own infrastructure; see below.
 
@@ -156,21 +160,21 @@ How it compares: [Linear and Jira](https://multica.ai/docs/compare/linear-jira) 
 | What it is | The hosted workspace at multica.ai, in your browser | An app for macOS, Windows, and Linux with a built-in daemon | The server, web app, and database on your own infrastructure |
 | Where workspace data lives | Multica Cloud | On the server Desktop connects to: Cloud by default, or your [self-hosted instance](https://multica.ai/docs/desktop-app#connecting-to-a-self-hosted-instance) | Your servers |
 | Where agents run | Computers you connect with the CLI | The computer Desktop runs on, plus any others you connect | Computers you connect to your server |
-| Who runs the server | Multica | Whoever runs the server it connects to | You, including upgrades and backups |
+| Who runs the server | Agentic Human | Whoever runs the server it connects to | You, including upgrades and backups |
 | Choose it when | You want to start without hosting anything | You want agents on your own computer without a terminal | Workspace data must stay on your infrastructure |
 
 Self-hosting for use inside your organization is free under the [license](#license).
 
 The one prerequisite: the machine that will run agents needs at least one
 [supported agent CLI](#supported-agent-clis-31) installed and signed in — Claude Code, Codex, Cursor, and
-friends. Multica drives them; it doesn't ship them.
+friends. Agentic Human drives them; it doesn't ship them.
 
 <details>
 <summary><b>Self-hosting the whole thing</b></summary>
 
 <br/>
 
-This standalone checkout is based on [Multica](https://github.com/multica-ai/multica).
+This standalone checkout is based on [Agentic Human](https://github.com/Planeshiffhter/agentic-human).
 The self-host instructions below were modified for this repository.
 You need Git, Docker, and Docker Compose v2. On Windows, run the shell commands
 from a WSL 2 distribution with Docker Desktop integration enabled.
@@ -199,9 +203,7 @@ With Go installed, build the CLI and connect its daemon to this instance.
 ./server/bin/multica setup self-host
 ```
 
-A self-hosted server sends one anonymous, deployment-level snapshot a day: the release version
-plus bucketed counts, with no names, content, or IDs. Set `DO_NOT_TRACK=1` on the API server to
-turn it off — [what's collected](SELF_HOSTING.md#anonymous-deployment-telemetry).
+Deployment telemetry is off by default. See [telemetry configuration](SELF_HOSTING.md#anonymous-deployment-telemetry) for opt-in settings.
 
 </details>
 
@@ -226,7 +228,7 @@ Full walkthrough: [Quickstart](https://multica.ai/docs/cloud-quickstart) · [Tut
 
 ## Supported agent CLIs (31)
 
-Multica does not ship a model. It drives the agent CLIs you already have installed and
+Agentic Human does not ship a model. It drives the agent CLIs you already have installed and
 authenticated — 31 of them — so switching providers is a dropdown, not a migration. The daemon
 detects every supported CLI on a machine, and different agents in one workspace can use different CLIs.
 
@@ -262,7 +264,7 @@ How they differ — models, MCP, session resume, steering, and skills — is in
 | I want to… | Start here |
 | --- | --- |
 | Get an agent doing something today | [Quickstart](https://multica.ai/docs/cloud-quickstart) · [Tutorial](https://multica.ai/docs/tutorial) |
-| Understand how the pieces fit | [Core concepts](https://multica.ai/docs/concepts) · [How Multica works](https://multica.ai/docs/how-multica-works) |
+| Understand how the pieces fit | [Core concepts](https://multica.ai/docs/concepts) · [How Agentic Human works](https://multica.ai/docs/how-multica-works) |
 | Share agents across a team | [Team agent pool](https://multica.ai/docs/team-agent-pool) · [Members and roles](https://multica.ai/docs/members-roles) · [Squads](https://multica.ai/docs/squads) |
 | Create and configure agents | [Agents](https://multica.ai/docs/agents) · [Create an agent](https://multica.ai/docs/agents-create) · [Skills](https://multica.ai/docs/skills) |
 | Get work to an agent | [Triggering agents](https://multica.ai/docs/triggering-agents) · [Assigning issues](https://multica.ai/docs/assigning-issues) · [Mentions](https://multica.ai/docs/mentioning-agents) |
@@ -270,8 +272,8 @@ How they differ — models, MCP, session resume, steering, and skills — is in
 | Connect Git and chat tools | [GitHub](https://multica.ai/docs/github-integration) · [Self-hosted Git](https://multica.ai/docs/vcs-integration) · [Channels](https://multica.ai/docs/channels) |
 | Run it on my own infrastructure | [Self-hosting](SELF_HOSTING.md) · [Security model](https://multica.ai/docs/security-model) · [Environment variables](https://multica.ai/docs/environment-variables) |
 | Script it | [CLI reference](https://multica.ai/docs/cli) · [CLI and daemon guide](CLI_AND_DAEMON.md) · [Auth tokens](https://multica.ai/docs/auth-tokens) |
-| Drive Multica from Codex, Claude Code, or Cursor | [Multica CLI skill](https://github.com/multica-ai/multica-cli) |
-| Compare Multica with other tools | [Linear and Jira](https://multica.ai/docs/compare/linear-jira) · [OpenHands, Devin, Factory](https://multica.ai/docs/compare/openhands-devin-factory) · [Worktree managers](https://multica.ai/docs/compare/worktree-managers) |
+| Drive Agentic Human from Codex, Claude Code, or Cursor | [Agentic Human CLI skill](https://github.com/multica-ai/multica-cli) |
+| Compare Agentic Human with other tools | [Linear and Jira](https://multica.ai/docs/compare/linear-jira) · [OpenHands, Devin, Factory](https://multica.ai/docs/compare/openhands-devin-factory) · [Worktree managers](https://multica.ai/docs/compare/worktree-managers) |
 | Work out why an agent is stuck | [Runs](https://multica.ai/docs/tasks) · [Troubleshooting](https://multica.ai/docs/troubleshooting) |
 
 The docs are also available in [简体中文](https://multica.ai/docs/zh), [繁體中文](https://multica.ai/docs/zh-Hant),
@@ -332,13 +334,13 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the full workflow, worktree support, 
 troubleshooting. The iOS client lives in [`apps/mobile/`](apps/mobile/) — its
 [README](apps/mobile/README.md) covers building it onto your own device.
 
-We release most weekdays, so `main` moves quickly — pull often.
+Releases are opt-in and require an explicitly pushed version tag.
 
 ---
 
-## Why "Multica"?
+## Project origins
 
-**Mult**iplexed **I**nformation and **C**omputing **A**gent — a nod to Multics, the 1960s
+Multica stands for **Mult**iplexed **I**nformation and **C**omputing **A**gent — a nod to Multics, the 1960s
 operating system that introduced time-sharing so several people could use one machine as if each
 had it to themselves.
 

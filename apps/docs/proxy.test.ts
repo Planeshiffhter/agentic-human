@@ -123,9 +123,10 @@ describe("docs proxy", () => {
     expect(JSON.parse(String(info.mock.calls[0]?.[0]))).toMatchObject({ status: 307, format: "html" });
   });
 
-  it("retains visits in PostHog after the response when a key is configured", () => {
+  it("retains visits in PostHog after the response when a key and host are configured", () => {
     vi.spyOn(console, "info").mockImplementation(() => {});
     vi.stubEnv("POSTHOG_API_KEY", "phc_test");
+    vi.stubEnv("POSTHOG_HOST", "https://posthog.example.com");
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
     const waitUntil = vi.fn();
     try {

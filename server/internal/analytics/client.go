@@ -57,38 +57,26 @@ type Client interface {
 	Close()
 }
 
-// NewFromEnv returns a Client configured from environment variables:
-//
-//   - POSTHOG_API_KEY: project API key. Empty → no-op client.
-//   - POSTHOG_HOST:    API host (default https://us.i.posthog.com).
-//   - ANALYTICS_ENVIRONMENT: production/staging/dev. Defaults from APP_ENV.
-//   - ANALYTICS_DISABLED: set to "true"/"1" to force a no-op client even
-//     when POSTHOG_API_KEY is set (useful for CI and self-hosted opt-out).
+// NewFromEnv uses a no-op client until a PostHog key and host are configured.
 func NewFromEnv() Client {
-	if isDisabled() {
-		slog.Info("analytics disabled via ANALYTICS_DISABLED")
+	config, enabled := ConfigFromEnv()
+	if !enabled {
+		slog.Info("analytics disabled")
 		return NoopClient{}
 	}
-	key := os.Getenv("POSTHOG_API_KEY")
-	if key == "" {
-		slog.Info("analytics: POSTHOG_API_KEY not set, using noop client")
-		return NoopClient{}
-	}
-	host := os.Getenv("POSTHOG_HOST")
-	if host == "" {
-		host = "https://us.i.posthog.com"
-	}
-	slog.Info("analytics: posthog client enabled", "host", host)
-	return NewPostHogClient(PostHogConfig{
-		APIKey:      key,
-		Host:        host,
-		Environment: EnvironmentFromEnv(),
-	})
+	slog.Info("analytics: posthog client enabled", "host", config.Host)
+	return NewPostHogClient(config)
 }
 
-func isDisabled() bool {
-	v := os.Getenv("ANALYTICS_DISABLED")
-	return v == "true" || v == "1"
+// ConfigFromEnv is shared by the server client and the frontend config route.
+func ConfigFromEnv() (PostHogConfig, bool) {
+	disabled := strings.ToLower(strings.TrimSpace(os.Getenv("ANALYTICS_DISABLED")))
+	key := strings.TrimSpace(os.Getenv("POSTHOG_API_KEY"))
+	host := strings.TrimRight(strings.TrimSpace(os.Getenv("POSTHOG_HOST")), "/")
+	if disabled == "true" || disabled == "1" || key == "" || host == "" {
+		return PostHogConfig{}, false
+	}
+	return PostHogConfig{APIKey: key, Host: host, Environment: EnvironmentFromEnv()}, true
 }
 
 func EnvironmentFromEnv() string {

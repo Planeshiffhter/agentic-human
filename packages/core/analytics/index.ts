@@ -98,7 +98,7 @@ export function detectClientType(): ClientType {
 }
 
 /**
- * Initialize posthog-js if a key is present. Safe to call multiple times;
+ * Initialize posthog-js when the deployment supplies a key and host. Safe to call multiple times;
  * subsequent calls with the same config are no-ops.
  *
  * Returns `true` when analytics is actually running; `false` when disabled
@@ -107,11 +107,11 @@ export function detectClientType(): ClientType {
  */
 export function initAnalytics(config: AnalyticsConfig | null | undefined): boolean {
   if (typeof window === "undefined") return false;
-  if (!config?.key) return false;
+  if (!config?.key?.trim() || !config.host?.trim()) return false;
   if (initialized) return true;
 
   posthog.init(config.key, {
-    api_host: config.host || "https://us.i.posthog.com",
+    api_host: config.host.trim(),
     // person_profiles=identified_only keeps anonymous drive-by traffic off
     // the billed events until they actually identify, which aligns with how
     // our funnel is set up: signup is the first real funnel step.
