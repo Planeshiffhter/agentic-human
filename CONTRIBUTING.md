@@ -1075,3 +1075,12 @@ Worktree:
 ```bash
 make check-worktree
 ```
+
+
+## R11 4-Layer Production Contribution Gate
+All pull requests implementing R11 roadmap features MUST satisfy `docs/engineering/verification.md` and pass `Agentic-Human Verification Gate`:
+1. Layer 1: Numbered PostgreSQL SQL migration in `server/migrations/` + live PostgreSQL repository (`apps/web/lib/r11/db.ts`).
+2. Layer 2: Real cryptography (`apps/web/lib/r11/crypto.ts`), per-tenant isolation, idempotency, optimistic concurrency (`409`), and immutable usage ledgers.
+3. Layer 3: Centralized fail-closed auth (`apps/web/lib/r11/auth-guard.ts`) + dedicated Zod-validated REST route + exact roadmap slug alias.
+4. Layer 4: Interactive CRUD UI mounted in `apps/web/app/[workspaceSlug]/(dashboard)/` + positive and negative automated regression tests.
+5. Always reference `Part of #<tracker> (<FEATURE_IDs>)` (never `Closes #` or `Fixes #` on master trackers).

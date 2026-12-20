@@ -1,0 +1,6 @@
+DROP TABLE IF EXISTS agentic_human_batch11_usage_ledger;
+DROP TABLE IF EXISTS agentic_human_zero_trust_secret_brokers_f55;
+DROP TABLE IF EXISTS agentic_human_hybrid_burst_daemons_f54;
+DROP TABLE IF EXISTS agentic_human_war_room_sessions_f53;
+DROP TABLE IF EXISTS agentic_human_midflight_steers_f52;
+DROP TABLE IF EXISTS agentic_human_agent_terminal_panes_f51;

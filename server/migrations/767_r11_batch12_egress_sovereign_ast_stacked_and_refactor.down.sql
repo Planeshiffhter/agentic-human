@@ -1,0 +1,6 @@
+DROP TABLE IF EXISTS agentic_human_batch12_usage_ledger;
+DROP TABLE IF EXISTS agentic_human_cross_repo_refactors_f60;
+DROP TABLE IF EXISTS agentic_human_stacked_pr_queues_f59;
+DROP TABLE IF EXISTS agentic_human_ast_conflict_resolvers_f58;
+DROP TABLE IF EXISTS agentic_human_sovereign_k8s_runners_f57;
+DROP TABLE IF EXISTS agentic_human_sandbox_egress_firewalls_f56;

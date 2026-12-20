@@ -1,0 +1,578 @@
+import { randomUUID } from "node:crypto";
+import {
+  createNoStoreJsonResponse,
+  createPgAuthLookup,
+  enforceR11AuthGuard,
+  type AuthLookupPort,
+} from "../auth-guard";
+import { getValidatedSigningSecret } from "../crypto";
+import { getR11PgExecutor } from "../db";
+import {
+  adjudicateSpeculativePatchRace,
+  allocateCowGitWorktree,
+  BATCH9_FEATURES,
+  Batch9DeleteSchema,
+  Batch9PatchSchema,
+  Batch9ResilienceController,
+  buildBatch9CloudEvent,
+  buildBatch9SseStream,
+  evaluateTokenBudgetBreaker,
+  F41CreateSchema,
+  F42CreateSchema,
+  F43CreateSchema,
+  F44CreateSchema,
+  F45CreateSchema,
+  planFirecrackerSnapshotPool,
+  routeSwarmModelCascade,
+} from "./domain";
+import { PgBatch9Repository, type Batch9FeatureKey } from "./repository";
+
+export interface Batch9HandlerDeps {
+  readonly repo: PgBatch9Repository;
+  readonly authLookup: AuthLookupPort;
+  readonly signingSecret: string;
+  readonly resilience: Batch9ResilienceController;
+}
+
+async function resolveDefaultDeps(
+  resilience: Batch9ResilienceController
+): Promise<Batch9HandlerDeps> {
+  const db = await getR11PgExecutor();
+  return {
+    repo: new PgBatch9Repository(db),
+    authLookup: createPgAuthLookup(db),
+    signingSecret: getValidatedSigningSecret(),
+    resilience,
+  };
+}
+
+function measureLatencyMs(startMs: number): number {
+  return Math.max(0, Math.round((performance.now() - startMs) * 100) / 100);
+}
+
+function computeEnrichedPayload(
+  feature: Batch9FeatureKey,
+  rawBody: unknown,
+  tenantId: string,
+  signingSecret: string
+):
+  | { readonly ok: true; readonly status: string; readonly payload: Record<string, unknown> }
+  | { readonly ok: false; readonly statusCode: 400; readonly code: string; readonly message: string } {
+  if (feature === "f41") {
+    const parsed = F41CreateSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        statusCode: 400,
+        code: "VALIDATION_ERROR",
+        message: parsed.error.issues[0]?.message ?? "Invalid R11-F41 payload",
+      };
+    }
+    const routed = routeSwarmModelCascade(parsed.data);
+    return {
+      ok: true,
+      status: routed.slaMet ? "cascade_optimal" : "cost_watch",
+      payload: {
+        taskKind: parsed.data.taskKind,
+        complexityScore: parsed.data.complexityScore,
+        selectedTier: routed.selectedTier,
+        escalated: routed.escalated,
+        costCutPercent: routed.costCutPercent,
+        slaMet: routed.slaMet,
+      },
+    };
+  }
+
+  if (feature === "f42") {
+    const parsed = F42CreateSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        statusCode: 400,
+        code: "VALIDATION_ERROR",
+        message: parsed.error.issues[0]?.message ?? "Invalid R11-F42 payload",
+      };
+    }
+    const race = adjudicateSpeculativePatchRace(parsed.data, tenantId, signingSecret);
+    return {
+      ok: true,
+      status: race.slaMet ? "winner_attested" : "no_passing_patch",
+      payload: {
+        issuePriority: parsed.data.issuePriority,
+        candidateCount: parsed.data.candidates.length,
+        raceAllowed: race.raceAllowed,
+        winnerModelId: race.winnerModelId,
+        winnerPatchDigest: race.winnerPatchDigest,
+        winnerSignature: race.winnerSignature,
+        slaMet: race.slaMet,
+      },
+    };
+  }
+
+  if (feature === "f43") {
+    const parsed = F43CreateSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        statusCode: 400,
+        code: "VALIDATION_ERROR",
+        message: parsed.error.issues[0]?.message ?? "Invalid R11-F43 payload",
+      };
+    }
+    const fsm = evaluateTokenBudgetBreaker(parsed.data, tenantId);
+    return {
+      ok: true,
+      status: fsm.fsmState,
+      payload: {
+        runId: parsed.data.runId,
+        spendUsd: parsed.data.spendUsd,
+        hardCapUsd: parsed.data.hardCapUsd,
+        fsmState: fsm.fsmState,
+        loopDetected: fsm.loopDetected,
+        checkpointDigest: fsm.checkpointDigest,
+        slaMet: fsm.slaMet,
+      },
+    };
+  }
+
+  if (feature === "f44") {
+    const parsed = F44CreateSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        statusCode: 400,
+        code: "VALIDATION_ERROR",
+        message: parsed.error.issues[0]?.message ?? "Invalid R11-F44 payload",
+      };
+    }
+    const pool = planFirecrackerSnapshotPool(parsed.data);
+    return {
+      ok: true,
+      status: pool.slaMet ? "warm_ready" : "rebuild_required",
+      payload: {
+        poolName: parsed.data.poolName,
+        baseImageTag: parsed.data.baseImageTag,
+        warmSnapshots: parsed.data.warmSnapshots,
+        warmRatio: pool.warmRatio,
+        rebuildRecommended: pool.rebuildRecommended,
+        restoreLatencyMs: parsed.data.restoreLatencyMs,
+        snapshotDigest: pool.snapshotDigest,
+        slaMet: pool.slaMet,
+      },
+    };
+  }
+
+  const parsed = F45CreateSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      statusCode: 400,
+      code: "VALIDATION_ERROR",
+      message: parsed.error.issues[0]?.message ?? "Invalid R11-F45 payload",
+    };
+  }
+  const wt = allocateCowGitWorktree(parsed.data, tenantId, signingSecret);
+  return {
+    ok: true,
+    status: wt.slaMet ? "worktree_leased" : "jail_or_sla_violation",
+    payload: {
+      repoSlug: parsed.data.repoSlug,
+      agentId: parsed.data.agentId,
+      branchName: parsed.data.branchName,
+      cowFilesystem: parsed.data.cowFilesystem,
+      jailSafe: wt.jailSafe,
+      worktreeLeaseToken: wt.worktreeLeaseToken,
+      worktreeDigest: wt.worktreeDigest,
+      spawnLatencyMs: parsed.data.spawnLatencyMs,
+      slaMet: wt.slaMet,
+    },
+  };
+}
+
+export function createBatch9RouteHandlers(
+  feature: Batch9FeatureKey,
+  injectedDeps?: Batch9HandlerDeps
+) {
+  const sharedResilience = injectedDeps?.resilience ?? new Batch9ResilienceController();
+  const spec = BATCH9_FEATURES[feature];
+
+  async function getDeps(): Promise<Batch9HandlerDeps> {
+    if (injectedDeps) return injectedDeps;
+    return resolveDefaultDeps(sharedResilience);
+  }
+
+  async function authenticate(
+    request: Request,
+    requiredRole: "viewer" | "member" | "admin" | "owner"
+  ) {
+    const deps = await getDeps();
+    const url = new URL(request.url);
+    const targetTenantId = url.searchParams.get("tenantId") ?? undefined;
+    const auth = await enforceR11AuthGuard(request, {
+      requiredRole,
+      ...(targetTenantId ? { targetTenantId } : {}),
+      lookup: deps.authLookup,
+      signingSecret: deps.signingSecret,
+    });
+    return { deps, auth };
+  }
+
+  async function GET(request: Request): Promise<Response> {
+    const startMs = performance.now();
+    const { deps, auth } = await authenticate(request, "viewer");
+    if (!auth.ok) {
+      return auth.response;
+    }
+
+    const rate = deps.resilience.consumeRateLimit(auth.principal.tenantId);
+    if (!rate.allowed) {
+      return createNoStoreJsonResponse(
+        { error: "RATE_LIMITED", message: "Per-tenant rate limit exceeded." },
+        429
+      );
+    }
+
+    if (deps.resilience.isCircuitOpen(auth.principal.tenantId)) {
+      return createNoStoreJsonResponse(
+        { error: "CIRCUIT_OPEN", message: "Tenant circuit breaker is open." },
+        503
+      );
+    }
+
+    try {
+      const records = await deps.repo.listByTenant(feature, auth.principal.tenantId);
+      deps.resilience.recordSuccess(auth.principal.tenantId);
+      const latencyMs = measureLatencyMs(startMs);
+      const accept = request.headers.get("accept") ?? "";
+      if (accept.includes("text/event-stream")) {
+        const events = records.map((rec) =>
+          buildBatch9CloudEvent({
+            id: randomUUID(),
+            feature,
+            tenantId: auth.principal.tenantId,
+            recordId: rec.id,
+            action: "updated",
+            data: { status: rec.status, version: rec.version, payload: rec.payload },
+          })
+        );
+        return buildBatch9SseStream(feature, events);
+      }
+
+      return createNoStoreJsonResponse(
+        {
+          featureId: spec.featureId,
+          contract: spec.contract,
+          tenantId: auth.principal.tenantId,
+          count: records.length,
+          latencyMs,
+          records,
+        },
+        200
+      );
+    } catch {
+      deps.resilience.recordFailure(auth.principal.tenantId);
+      return createNoStoreJsonResponse(
+        { error: "STORAGE_FAILURE", message: "Failed to query tenant records." },
+        503
+      );
+    }
+  }
+
+  async function POST(request: Request): Promise<Response> {
+    const startMs = performance.now();
+    const { deps, auth } = await authenticate(request, "member");
+    if (!auth.ok) {
+      return auth.response;
+    }
+
+    const rate = deps.resilience.consumeRateLimit(auth.principal.tenantId);
+    if (!rate.allowed) {
+      return createNoStoreJsonResponse(
+        { error: "RATE_LIMITED", message: "Per-tenant rate limit exceeded." },
+        429
+      );
+    }
+
+    if (deps.resilience.isCircuitOpen(auth.principal.tenantId)) {
+      return createNoStoreJsonResponse(
+        { error: "CIRCUIT_OPEN", message: "Tenant circuit breaker is open." },
+        503
+      );
+    }
+
+    let rawBody: unknown;
+    try {
+      rawBody = await request.json();
+    } catch {
+      return createNoStoreJsonResponse(
+        { error: "INVALID_JSON", message: "Request body must be valid JSON." },
+        400
+      );
+    }
+
+    const computed = computeEnrichedPayload(
+      feature,
+      rawBody,
+      auth.principal.tenantId,
+      deps.signingSecret
+    );
+    if (!computed.ok) {
+      return createNoStoreJsonResponse(
+        { error: computed.code, message: computed.message },
+        computed.statusCode
+      );
+    }
+
+    const idempotencyKey =
+      request.headers.get("idempotency-key")?.trim() || `auto-${randomUUID()}`;
+
+    try {
+      const { record, replayed } = await deps.repo.create(feature, {
+        tenantId: auth.principal.tenantId,
+        idempotencyKey,
+        status: computed.status,
+        payload: computed.payload,
+      });
+      deps.resilience.recordSuccess(auth.principal.tenantId);
+      const latencyMs = measureLatencyMs(startMs);
+
+      await deps.repo.recordUsageLedger({
+        tenantId: auth.principal.tenantId,
+        featureId: spec.featureId,
+        actorId: auth.principal.actorId,
+        operation: replayed ? "create_replayed" : "create",
+        unitsConsumed: replayed ? 0 : 1,
+        latencyMs,
+        recordId: record.id,
+      });
+
+      const cloudEvent = buildBatch9CloudEvent({
+        id: randomUUID(),
+        feature,
+        tenantId: auth.principal.tenantId,
+        recordId: record.id,
+        action: "created",
+        data: { status: record.status, version: record.version, payload: record.payload },
+      });
+
+      return createNoStoreJsonResponse(
+        {
+          featureId: spec.featureId,
+          contract: spec.contract,
+          replayed,
+          latencyMs,
+          record,
+          cloudEvent,
+        },
+        replayed ? 200 : 201
+      );
+    } catch {
+      deps.resilience.recordFailure(auth.principal.tenantId);
+      return createNoStoreJsonResponse(
+        { error: "STORAGE_FAILURE", message: "Failed to persist record." },
+        503
+      );
+    }
+  }
+
+  async function PATCH(request: Request): Promise<Response> {
+    const startMs = performance.now();
+    const { deps, auth } = await authenticate(request, "member");
+    if (!auth.ok) {
+      return auth.response;
+    }
+
+    const rate = deps.resilience.consumeRateLimit(auth.principal.tenantId);
+    if (!rate.allowed) {
+      return createNoStoreJsonResponse(
+        { error: "RATE_LIMITED", message: "Per-tenant rate limit exceeded." },
+        429
+      );
+    }
+
+    if (deps.resilience.isCircuitOpen(auth.principal.tenantId)) {
+      return createNoStoreJsonResponse(
+        { error: "CIRCUIT_OPEN", message: "Tenant circuit breaker is open." },
+        503
+      );
+    }
+
+    let rawBody: unknown;
+    try {
+      rawBody = await request.json();
+    } catch {
+      return createNoStoreJsonResponse(
+        { error: "INVALID_JSON", message: "Request body must be valid JSON." },
+        400
+      );
+    }
+
+    const parsed = Batch9PatchSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return createNoStoreJsonResponse(
+        {
+          error: "VALIDATION_ERROR",
+          message: parsed.error.issues[0]?.message ?? "Invalid PATCH payload",
+        },
+        400
+      );
+    }
+
+    try {
+      const updated = await deps.repo.updateOptimistic(feature, {
+        tenantId: auth.principal.tenantId,
+        id: parsed.data.id,
+        expectedVersion: parsed.data.expectedVersion,
+        status: parsed.data.status,
+        payloadPatch: parsed.data.payloadPatch,
+      });
+
+      if (updated.status === "not_found") {
+        return createNoStoreJsonResponse(
+          { error: "NOT_FOUND", message: "Record not found for tenant." },
+          404
+        );
+      }
+
+      if (updated.status !== "updated") {
+        return createNoStoreJsonResponse(
+          {
+            error: "VERSION_CONFLICT",
+            message: "Optimistic locking version mismatch.",
+          },
+          409
+        );
+      }
+
+      deps.resilience.recordSuccess(auth.principal.tenantId);
+      const latencyMs = measureLatencyMs(startMs);
+
+      await deps.repo.recordUsageLedger({
+        tenantId: auth.principal.tenantId,
+        featureId: spec.featureId,
+        actorId: auth.principal.actorId,
+        operation: "update",
+        unitsConsumed: 1,
+        latencyMs,
+        recordId: updated.record.id,
+      });
+
+      const cloudEvent = buildBatch9CloudEvent({
+        id: randomUUID(),
+        feature,
+        tenantId: auth.principal.tenantId,
+        recordId: updated.record.id,
+        action: "updated",
+        data: {
+          status: updated.record.status,
+          version: updated.record.version,
+          payload: updated.record.payload,
+        },
+      });
+
+      return createNoStoreJsonResponse(
+        {
+          featureId: spec.featureId,
+          contract: spec.contract,
+          latencyMs,
+          record: updated.record,
+          cloudEvent,
+        },
+        200
+      );
+    } catch {
+      deps.resilience.recordFailure(auth.principal.tenantId);
+      return createNoStoreJsonResponse(
+        { error: "STORAGE_FAILURE", message: "Failed to update record." },
+        503
+      );
+    }
+  }
+
+  async function DELETE(request: Request): Promise<Response> {
+    const startMs = performance.now();
+    const { deps, auth } = await authenticate(request, "admin");
+    if (!auth.ok) {
+      return auth.response;
+    }
+
+    const rate = deps.resilience.consumeRateLimit(auth.principal.tenantId);
+    if (!rate.allowed) {
+      return createNoStoreJsonResponse(
+        { error: "RATE_LIMITED", message: "Per-tenant rate limit exceeded." },
+        429
+      );
+    }
+
+    if (deps.resilience.isCircuitOpen(auth.principal.tenantId)) {
+      return createNoStoreJsonResponse(
+        { error: "CIRCUIT_OPEN", message: "Tenant circuit breaker is open." },
+        503
+      );
+    }
+
+    let rawBody: unknown;
+    try {
+      rawBody = await request.json();
+    } catch {
+      return createNoStoreJsonResponse(
+        { error: "INVALID_JSON", message: "Request body must be valid JSON." },
+        400
+      );
+    }
+
+    const parsed = Batch9DeleteSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return createNoStoreJsonResponse(
+        {
+          error: "VALIDATION_ERROR",
+          message: parsed.error.issues[0]?.message ?? "Invalid DELETE payload",
+        },
+        400
+      );
+    }
+
+    try {
+      const deleted = await deps.repo.deleteByTenant(
+        feature,
+        auth.principal.tenantId,
+        parsed.data.id
+      );
+      if (!deleted) {
+        return createNoStoreJsonResponse(
+          { error: "NOT_FOUND", message: "Record not found for tenant." },
+          404
+        );
+      }
+
+      const latencyMs = measureLatencyMs(startMs);
+      await deps.repo.recordUsageLedger({
+        tenantId: auth.principal.tenantId,
+        featureId: spec.featureId,
+        actorId: auth.principal.actorId,
+        operation: "delete",
+        unitsConsumed: 0,
+        latencyMs,
+        recordId: parsed.data.id,
+      });
+
+      return createNoStoreJsonResponse(
+        {
+          featureId: spec.featureId,
+          deleted: true,
+          id: parsed.data.id,
+          latencyMs,
+        },
+        200
+      );
+    } catch {
+      deps.resilience.recordFailure(auth.principal.tenantId);
+      return createNoStoreJsonResponse(
+        { error: "STORAGE_FAILURE", message: "Failed to delete record." },
+        503
+      );
+    }
+  }
+
+  return { GET, POST, PATCH, DELETE };
+}

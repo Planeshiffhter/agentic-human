@@ -152,3 +152,10 @@ Workspace-scoped queries filter by `workspace_id`; membership gates access and `
 - A new built-in runtime prefix (`MULTICA_<PREFIX>_PATH`/`_ENDPOINT`) or `MULTICA_<PREFIX>_ARGS` variable must appear in every `apps/docs/content/docs/environment-variables*.mdx`; `apps/docs/lib/env-var-coverage.test.ts` enforces this, and its exemption list is for runtimes deliberately kept out of the docs.
 - New global pre-workspace routes use a single word or `/{noun}/{verb}`, not hyphenated root names. Update `server/internal/handler/reserved_slugs.json`, run `pnpm generate:reserved-slugs`, and commit `packages/core/paths/reserved-slugs.ts` when changing reserved slugs.
 - Use atomic conventional commits and the repository PR template. Follow the [pull request requirements](CONTRIBUTING.md#pull-request-requirements): Problem, Goal, Proposal (high-level design understandable without much background), Alternatives (optional), and Screenshots. Attach screenshots or a screen recording for UI or interaction changes (missing both means rejection by default). For releases, follow [.github/RELEASING.md](.github/RELEASING.md); default to a patch bump unless specified otherwise.
+
+
+## R11 4-Layer 100% Production Standards (`Planeshiffhter/agentic-human`)
+- Follow `docs/engineering/verification.md`, `docs/engineering/incidents.md`, and `docs/engineering/controls.md`.
+- **Tracker Safety:** Always reference multi-feature trackers with `Part of #<tracker> (<FEATURE_IDs>)`. Never use `Closes #1`, `Fixes #1`, `Resolves #1`, `Closes #2`, `Fixes #2`, or `Resolves #2`.
+- **Zero Shortcuts:** Never ship volatile in-memory `Map`/array runtime adapters in production API routes, hardcoded signing secrets, non-cryptographic placeholder hashes (FNV-1a/MD5), spoofable identity/role headers (`x-tenant-id`, `x-actor-id`, `x-actor-roles`, `x-actor-permissions`), or skipped tests.
+- **Required Gate:** Every PR must pass `scripts/ci/verify-pr-evidence.mjs` and the `Agentic-Human Verification Gate` workflow.

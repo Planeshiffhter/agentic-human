@@ -1,0 +1,545 @@
+import { randomUUID } from "node:crypto";
+import {
+  createNoStoreJsonResponse,
+  createPgAuthLookup,
+  enforceR11AuthGuard,
+  type AuthLookupPort,
+  type R11Role,
+} from "../auth-guard";
+import {
+  canonicalChecksum,
+  getValidatedSigningSecret,
+} from "../crypto";
+import { getR11PgExecutor } from "../db";
+import {
+  BATCH1_FEATURES,
+  buildCloudEvent,
+  buildSseProgressStream,
+  computeApprovalSeal,
+  DeleteRecordSchema,
+  F01CreateSchema,
+  F02CreateSchema,
+  F03CreateSchema,
+  F04CreateSchema,
+  F05CreateSchema,
+  mergeVectorClocks,
+  PatchRecordSchema,
+  TenantResilienceController,
+  validateAcyclicDag,
+} from "./domain";
+import {
+  PgBatch1Repository,
+  type Batch1FeatureKey,
+} from "./repository";
+
+export interface Batch1HandlerDeps {
+  readonly repo: PgBatch1Repository;
+  readonly authLookup: AuthLookupPort;
+  readonly signingSecret: string;
+  readonly resilience: TenantResilienceController;
+}
+
+async function resolveDefaultDeps(
+  resilience: TenantResilienceController
+): Promise<Batch1HandlerDeps> {
+  const db = await getR11PgExecutor();
+  return {
+    repo: new PgBatch1Repository(db),
+    authLookup: createPgAuthLookup(db),
+    signingSecret: getValidatedSigningSecret(),
+    resilience,
+  };
+}
+
+function measureLatencyMs(startMs: number): number {
+  return Math.max(0, Math.round((performance.now() - startMs) * 100) / 100);
+}
+
+function parseCreatePayload(feature: Batch1FeatureKey, raw: unknown) {
+  switch (feature) {
+    case "f01":
+      return F01CreateSchema.safeParse(raw);
+    case "f02":
+      return F02CreateSchema.safeParse(raw);
+    case "f03":
+      return F03CreateSchema.safeParse(raw);
+    case "f04":
+      return F04CreateSchema.safeParse(raw);
+    case "f05":
+      return F05CreateSchema.safeParse(raw);
+  }
+}
+
+export function createBatch1RouteHandlers(
+  feature: Batch1FeatureKey,
+  depsOverride?: Batch1HandlerDeps
+) {
+  const meta = BATCH1_FEATURES[feature];
+  const defaultResilience = new TenantResilienceController();
+
+  async function getDeps(): Promise<Batch1HandlerDeps> {
+    if (depsOverride) return depsOverride;
+    return resolveDefaultDeps(defaultResilience);
+  }
+
+  async function GET(request: Request): Promise<Response> {
+    const startMs = performance.now();
+    const deps = await getDeps();
+    const url = new URL(request.url);
+    const targetTenantId = url.searchParams.get("tenantId") ?? undefined;
+    const auth = await enforceR11AuthGuard(request, {
+      requiredRole: "viewer",
+      ...(targetTenantId ? { targetTenantId } : {}),
+      lookup: deps.authLookup,
+      signingSecret: deps.signingSecret,
+    });
+    if (!auth.ok) return auth.response;
+
+    const { tenantId } = auth.principal;
+    if (deps.resilience.isTenantDegraded(tenantId)) {
+      return createNoStoreJsonResponse(
+        { error: { code: "CIRCUIT_OPEN", message: `Circuit breaker open for ${meta.featureId}` } },
+        503
+      );
+    }
+    if (!deps.resilience.consumeRateLimit(tenantId)) {
+      return createNoStoreJsonResponse(
+        { error: { code: "RATE_LIMITED", message: "Tenant rate limit exceeded" } },
+        429
+      );
+    }
+
+    const records = await deps.repo.listByTenant(feature, tenantId);
+    const accept = request.headers.get("accept") ?? "";
+    if (accept.includes("text/event-stream")) {
+      return buildSseProgressStream(
+        feature,
+        tenantId,
+        records.map((r) => ({ ...r }))
+      );
+    }
+
+    return createNoStoreJsonResponse(
+      {
+        featureId: meta.featureId,
+        tenantId,
+        degradedMode: deps.resilience.isTenantDegraded(tenantId),
+        serverLatencyMs: measureLatencyMs(startMs),
+        items: records,
+      },
+      200
+    );
+  }
+
+  async function POST(request: Request): Promise<Response> {
+    const startMs = performance.now();
+    const deps = await getDeps();
+    let rawBody: unknown;
+    try {
+      rawBody = await request.json();
+    } catch {
+      return createNoStoreJsonResponse(
+        { error: { code: "INVALID_JSON", message: "Malformed JSON request body" } },
+        400
+      );
+    }
+
+    const parsed = parseCreatePayload(feature, rawBody);
+    if (!parsed.success) {
+      return createNoStoreJsonResponse(
+        {
+          error: {
+            code: "VALIDATION_ERROR",
+            message: "Schema validation failed",
+            issues: parsed.error.issues,
+          },
+        },
+        400
+      );
+    }
+
+    const requiredRole: R11Role =
+      feature === "f05" &&
+      "decision" in parsed.data &&
+      parsed.data.decision !== "pending"
+        ? "admin"
+        : "operator";
+
+    const auth = await enforceR11AuthGuard(request, {
+      requiredRole,
+      lookup: deps.authLookup,
+      signingSecret: deps.signingSecret,
+    });
+    if (!auth.ok) return auth.response;
+
+    const { tenantId, actorId } = auth.principal;
+    if (deps.resilience.isTenantDegraded(tenantId)) {
+      return createNoStoreJsonResponse(
+        { error: { code: "CIRCUIT_OPEN", message: `Circuit breaker open for ${meta.featureId}` } },
+        503
+      );
+    }
+    if (!deps.resilience.consumeRateLimit(tenantId)) {
+      return createNoStoreJsonResponse(
+        { error: { code: "RATE_LIMITED", message: "Tenant rate limit exceeded" } },
+        429
+      );
+    }
+
+    const idempotencyKey =
+      request.headers.get("idempotency-key")?.trim() || randomUUID();
+    const existing = await deps.repo.findByIdempotencyKey(
+      feature,
+      tenantId,
+      idempotencyKey
+    );
+    if (existing) {
+      return createNoStoreJsonResponse(
+        {
+          featureId: meta.featureId,
+          idempotentReplay: true,
+          serverLatencyMs: measureLatencyMs(startMs),
+          item: existing,
+          event: buildCloudEvent(feature, tenantId, existing.id, {
+            replay: true,
+            auditChecksum: existing.auditChecksum,
+          }),
+        },
+        200
+      );
+    }
+
+    const recordId = randomUUID();
+    let payloadJson: Record<string, unknown> = { ...parsed.data, createdBy: actorId };
+    let status = "active";
+    let prevChecksum: string | undefined;
+    let approvalSeal: string | undefined;
+
+    if (feature === "f01") {
+      const f01Data = parsed.data as ReturnType<typeof F01CreateSchema.parse>;
+      const dag = validateAcyclicDag(f01Data.nodes, f01Data.edges);
+      if (!dag.valid) {
+        return createNoStoreJsonResponse(
+          { error: { code: "CYCLIC_DAG", message: dag.reason } },
+          400
+        );
+      }
+      payloadJson = { ...payloadJson, topologicalOrder: dag.topologicalOrder };
+    } else if (feature === "f02") {
+      status = "queued";
+    } else if (feature === "f03") {
+      const f03Data = parsed.data as ReturnType<typeof F03CreateSchema.parse>;
+      payloadJson = {
+        ...payloadJson,
+        vectorClock: mergeVectorClocks({}, f03Data.vectorClock),
+      };
+    } else if (feature === "f04") {
+      const f04Data = parsed.data as ReturnType<typeof F04CreateSchema.parse>;
+      prevChecksum = f04Data.prevChecksum;
+    } else if (feature === "f05") {
+      const f05Data = parsed.data as ReturnType<typeof F05CreateSchema.parse>;
+      const dag = validateAcyclicDag(f05Data.policyNodes, f05Data.policyEdges);
+      if (!dag.valid) {
+        return createNoStoreJsonResponse(
+          { error: { code: "CYCLIC_POLICY_DAG", message: dag.reason } },
+          400
+        );
+      }
+      status = f05Data.decision;
+      approvalSeal = computeApprovalSeal(
+        {
+          tenantId,
+          recordId,
+          toolName: f05Data.toolName,
+          requestedScope: f05Data.requestedScope,
+          decision: status,
+          actorId,
+        },
+        deps.signingSecret
+      );
+      payloadJson = { ...payloadJson, topologicalOrder: dag.topologicalOrder };
+    }
+
+    const auditChecksum = canonicalChecksum({
+      featureId: meta.featureId,
+      tenantId,
+      recordId,
+      status,
+      prevChecksum: prevChecksum ?? null,
+      payloadJson,
+    });
+
+    const created = await deps.repo.create(feature, {
+      id: recordId,
+      tenantId,
+      idempotencyKey,
+      status,
+      payloadJson,
+      auditChecksum,
+      ...(prevChecksum !== undefined ? { prevChecksum } : {}),
+      ...(approvalSeal !== undefined ? { approvalSeal } : {}),
+    });
+
+    if (feature === "f02") {
+      const f02Data = parsed.data as ReturnType<typeof F02CreateSchema.parse>;
+      await deps.repo.recordImmutableUsage(
+        randomUUID(),
+        tenantId,
+        created.id,
+        f02Data.estimatedUnits
+      );
+    }
+
+    return createNoStoreJsonResponse(
+      {
+        featureId: meta.featureId,
+        idempotentReplay: false,
+        degradedMode: deps.resilience.isTenantDegraded(tenantId),
+        serverLatencyMs: measureLatencyMs(startMs),
+        item: created,
+        event: buildCloudEvent(feature, tenantId, created.id, {
+          status: created.status,
+          auditChecksum: created.auditChecksum,
+        }),
+      },
+      201
+    );
+  }
+
+  async function PATCH(request: Request): Promise<Response> {
+    const startMs = performance.now();
+    const deps = await getDeps();
+    let rawBody: unknown;
+    try {
+      rawBody = await request.json();
+    } catch {
+      return createNoStoreJsonResponse(
+        { error: { code: "INVALID_JSON", message: "Malformed JSON request body" } },
+        400
+      );
+    }
+
+    const parsed = PatchRecordSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return createNoStoreJsonResponse(
+        {
+          error: {
+            code: "VALIDATION_ERROR",
+            message: "Invalid update payload",
+            issues: parsed.error.issues,
+          },
+        },
+        400
+      );
+    }
+
+    const requiredRole: R11Role =
+      feature === "f05" &&
+      (parsed.data.status === "approved" || parsed.data.status === "rejected")
+        ? "admin"
+        : "operator";
+
+    const auth = await enforceR11AuthGuard(request, {
+      requiredRole,
+      lookup: deps.authLookup,
+      signingSecret: deps.signingSecret,
+    });
+    if (!auth.ok) return auth.response;
+
+    const { tenantId, actorId } = auth.principal;
+    if (deps.resilience.isTenantDegraded(tenantId)) {
+      return createNoStoreJsonResponse(
+        { error: { code: "CIRCUIT_OPEN", message: `Circuit breaker open for ${meta.featureId}` } },
+        503
+      );
+    }
+    if (!deps.resilience.consumeRateLimit(tenantId)) {
+      return createNoStoreJsonResponse(
+        { error: { code: "RATE_LIMITED", message: "Tenant rate limit exceeded" } },
+        429
+      );
+    }
+    const existing = await deps.repo.getById(feature, tenantId, parsed.data.id);
+    if (!existing) {
+      return createNoStoreJsonResponse(
+        { error: { code: "NOT_FOUND", message: "Record not found" } },
+        404
+      );
+    }
+
+    const nextPayload: Record<string, unknown> = {
+      ...existing.payloadJson,
+      ...parsed.data.payloadPatch,
+      updatedBy: actorId,
+    };
+
+    const approvalSeal =
+      feature === "f05"
+        ? computeApprovalSeal(
+            {
+              tenantId,
+              recordId: existing.id,
+              toolName: String(nextPayload.toolName ?? ""),
+              requestedScope: String(nextPayload.requestedScope ?? ""),
+              decision: parsed.data.status,
+              actorId,
+            },
+            deps.signingSecret
+          )
+        : undefined;
+
+    const auditChecksum = canonicalChecksum({
+      featureId: meta.featureId,
+      tenantId,
+      recordId: existing.id,
+      status: parsed.data.status,
+      version: parsed.data.expectedVersion + 1,
+      payloadJson: nextPayload,
+    });
+
+    const updated = await deps.repo.updateWithOptimisticLock(feature, {
+      id: parsed.data.id,
+      tenantId,
+      expectedVersion: parsed.data.expectedVersion,
+      status: parsed.data.status,
+      payloadJson: nextPayload,
+      auditChecksum,
+      ...(approvalSeal !== undefined ? { approvalSeal } : {}),
+    });
+
+    if (!updated.ok) {
+      return createNoStoreJsonResponse(
+        {
+          error: {
+            code: updated.reason === "CONFLICT" ? "VERSION_CONFLICT" : "NOT_FOUND",
+            message:
+              updated.reason === "CONFLICT"
+                ? "Optimistic concurrency version mismatch"
+                : "Record not found",
+          },
+        },
+        updated.reason === "CONFLICT" ? 409 : 404
+      );
+    }
+
+    return createNoStoreJsonResponse(
+      {
+        featureId: meta.featureId,
+        serverLatencyMs: measureLatencyMs(startMs),
+        item: updated.record,
+      },
+      200
+    );
+  }
+
+  async function DELETE(request: Request): Promise<Response> {
+    const startMs = performance.now();
+    const deps = await getDeps();
+    let rawBody: unknown;
+    try {
+      rawBody = await request.json();
+    } catch {
+      return createNoStoreJsonResponse(
+        { error: { code: "INVALID_JSON", message: "Malformed JSON request body" } },
+        400
+      );
+    }
+
+    const parsed = DeleteRecordSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return createNoStoreJsonResponse(
+        { error: { code: "VALIDATION_ERROR", message: "Invalid delete payload" } },
+        400
+      );
+    }
+
+    const auth = await enforceR11AuthGuard(request, {
+      requiredRole: "admin",
+      lookup: deps.authLookup,
+      signingSecret: deps.signingSecret,
+    });
+    if (!auth.ok) return auth.response;
+
+    const { tenantId } = auth.principal;
+    if (deps.resilience.isTenantDegraded(tenantId)) {
+      return createNoStoreJsonResponse(
+        { error: { code: "CIRCUIT_OPEN", message: `Circuit breaker open for ${meta.featureId}` } },
+        503
+      );
+    }
+    if (!deps.resilience.consumeRateLimit(tenantId)) {
+      return createNoStoreJsonResponse(
+        { error: { code: "RATE_LIMITED", message: "Tenant rate limit exceeded" } },
+        429
+      );
+    }
+
+    const deleted = await deps.repo.softDelete(
+      feature,
+      auth.principal.tenantId,
+      parsed.data.id
+    );
+    if (!deleted) {
+      return createNoStoreJsonResponse(
+        { error: { code: "NOT_FOUND", message: "Record not found" } },
+        404
+      );
+    }
+
+    return createNoStoreJsonResponse(
+      {
+        featureId: meta.featureId,
+        deleted: true,
+        immutableLedgerPreserved: true,
+        serverLatencyMs: measureLatencyMs(startMs),
+      },
+      200
+    );
+  }
+
+  async function OPTIONS(): Promise<Response> {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        allow: "GET, POST, PATCH, DELETE, OPTIONS",
+        "cache-control": "no-store",
+      },
+    });
+  }
+
+  function withPersistenceGuard(
+    handler: (request: Request) => Promise<Response>
+  ): (request: Request) => Promise<Response> {
+    return async (request: Request): Promise<Response> => {
+      try {
+        return await handler(request);
+      } catch (err) {
+        const deps = await getDeps();
+        const url = new URL(request.url);
+        const tenantKey =
+          url.searchParams.get("tenantId") ??
+          request.headers.get("x-tenant-id") ??
+          "global";
+        deps.resilience.recordFailure(tenantKey);
+        return createNoStoreJsonResponse(
+          {
+            error: {
+              code: "PERSISTENCE_ERROR",
+              message:
+                err instanceof Error ? err.message : "Database operation failed",
+            },
+          },
+          503
+        );
+      }
+    };
+  }
+
+  return {
+    GET: withPersistenceGuard(GET),
+    POST: withPersistenceGuard(POST),
+    PATCH: withPersistenceGuard(PATCH),
+    DELETE: withPersistenceGuard(DELETE),
+    OPTIONS,
+  };
+}

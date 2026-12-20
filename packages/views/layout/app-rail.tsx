@@ -16,7 +16,7 @@ import {
 import { restrictToFirstScrollableAncestor, restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { CheckCheck, ExternalLink, Link2, RotateCcw, Settings, Users, type IconComponent } from "@multica/ui/icons";
+import { CheckCheck, ExternalLink, Layers, Link2, RotateCcw, Settings, Users, type IconComponent } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { useChatStore } from "@multica/core/chat";
 import { useMarkAllChatSessionsRead } from "@multica/core/chat/mutations";
@@ -508,6 +508,18 @@ export function AppRail({
         </DndContext>
       )}
       <div className="mt-auto flex flex-col items-center gap-1 pt-2">
+        {!guest && (
+          <TooltipHint label="R11 Production Suite" side="right">
+            <AppLink
+              href={p.settings().replace(/\/settings$/, "/r11-prod")}
+              // eslint-disable-next-line no-restricted-syntax -- R11 Production Suite is a technical product suite identifier
+              aria-label="R11 Production Suite"
+              className={RAIL_ICON_BUTTON_CLASS}
+            >
+              <Layers />
+            </AppLink>
+          </TooltipHint>
+        )}
         <HelpLauncher />
         <TooltipHint label={t(($) => $.nav.settings)} side="right">
           <AppLink
