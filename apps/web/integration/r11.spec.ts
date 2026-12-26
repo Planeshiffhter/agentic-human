@@ -14,6 +14,8 @@ import { createBatch10RouteHandlers } from "../lib/r11/batch10/route-factory";
 import { createBatch11RouteHandlers } from "../lib/r11/batch11/route-factory";
 import { createBatch12RouteHandlers } from "../lib/r11/batch12/route-factory";
 import { createBatch13RouteHandlers } from "../lib/r11/batch13/route-factory";
+import * as formal from "../app/api/v2/r11/formal-verification/route";
+import * as formalAlias from "../app/api/v2/agentic_human/formal-contract-property-based-verification-node/route";
 import { createBatch14RouteHandlers } from "../lib/r11/batch14/route-factory";
 import { createBatch15Handlers } from "../lib/r11/batch15/route-factory";
 import { createBatch16Handlers } from "../lib/r11/batch16/route-factory";
@@ -125,6 +127,47 @@ it("uses real credentials, serializes concurrent retries and isolates pooled rea
   expect((await api.PATCH(request("PATCH", patch))).status).toBe(409);
   expect((await api.DELETE(request("DELETE", { id: item.id }))).status).toBe(200);
   expect((await (await api.GET(request("GET"))).json()).items).toEqual([]);
+});
+
+it("binds finite proofs to workspaces, rolls back failed accounting and protects the persisted verdict", async () => {
+  const contract = {
+    schemaVersion: 1, repoSlug: "acme/ledger", prNumber: 5, revision: "d".repeat(40),
+    variables: [{ name: "x", min: -10, max: 10 }],
+    invariants: [{ name: "square", left: ["x", "x", "*"], relation: ">=", right: [0] }],
+  };
+  const submit = (key: string, change = {}) => request("POST", { ...contract, ...change }, a, key);
+  expect((await formal.POST(submit("fake", { invariantViolations: 0 }))).status).toBe(400);
+  expect((await formal.POST(submit("large", { more: "x".repeat(33000) }))).status).toBe(413);
+  const responses = await Promise.all([formal.POST(submit("proof")), formalAlias.POST(submit("proof"))]);
+  expect(responses.map(r => r.status).sort()).toEqual([200, 201]);
+  const { record } = await responses[0]!.json();
+  expect((await responses[1]!.json()).record).toEqual(record);
+  expect(record.payloadJson.proofArtifactSha256).toMatch(/^[a-f0-9]{64}$/);
+  expect((await formal.POST(submit("proof", { prNumber: 7 }))).status).toBe(409);
+  expect((await owner.query("SELECT sum(units)::int AS n FROM agentic_human_batch14_usage_ledger WHERE tenant_id=$1 AND feature_id='R11-F66'", [a])).rows[0].n).toBe(1);
+  expect((await (await formalAlias.GET(request("GET", undefined, b))).json()).records).toEqual([]);
+  expect((await formal.PATCH(request("PATCH", { id: record.id, expectedVersion: 1, status: "completed" }))).status).toBe(405);
+  expect((await formalAlias.DELETE(request("DELETE", { id: record.id }))).status).toBe(405);
+  const stream = request("GET");
+  stream.headers.set("accept", "text/event-stream");
+  expect(await (await formalAlias.GET(stream)).text()).toContain(record.id);
+  const limited = await (await formal.POST(submit("limited", { maxCases: 1 }))).json();
+  expect(limited.record.payloadJson).toMatchObject({ verdict: "case_limit", proofArtifactSha256: null });
+  const failure = await (await formalAlias.POST(submit("failure", {
+    invariants: [{ name: "sign", left: ["x"], relation: ">=", right: [0] }],
+  }))).json();
+  expect(failure.record.payloadJson.counterexample.input).toEqual({ x: -10 });
+  const table = "agentic_human_formal_verifications_f66";
+  await owner.query(`REVOKE INSERT ON agentic_human_batch14_usage_ledger FROM ${role}`);
+  try {
+    expect((await formal.POST(submit("rollback"))).status).toBe(503);
+    expect((await owner.query(`SELECT 1 FROM ${table} WHERE tenant_id=$1 AND idempotency_key='rollback'`, [a])).rowCount).toBe(0);
+  } finally {
+    await owner.query(`GRANT INSERT ON agentic_human_batch14_usage_ledger TO ${role}`);
+  }
+  await owner.query(`UPDATE ${table} SET status='proved' WHERE id=$1`, [failure.record.id]);
+  expect((await formal.GET(request("GET"))).status).toBe(409);
+  await owner.query(`UPDATE ${table} SET status='counterexample' WHERE id=$1`, [failure.record.id]);
 });
 
 it("rolls back the task when the ledger fails and conceals driver errors", async () => {
