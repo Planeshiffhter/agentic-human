@@ -2,6 +2,7 @@
 
 import { UnavailableBatch, useInstalledTabs } from "./installed-tabs";
 
+import { FiniteContract } from "./finite-contract";
 import { workspaceRequest } from "./workspace-request";
 
 import { useCallback, useEffect, useState } from "react";
@@ -35,19 +36,7 @@ const FEATURE_TABS: readonly FeatureTabConfig[] = [
     aliasEndpoint:
       "/api/v2/agentic_human/formal-contract-property-based-verification-node",
     slaHint: "0 invariant violations · bounded 60s solver budget + SHA-256 proof",
-    defaultPayload: JSON.stringify(
-      {
-        repoSlug: "Planeshiffhter/agentic-human",
-        prNumber: 77,
-        solver: "z3",
-        invariantsChecked: 16,
-        invariantViolations: 0,
-        solverDurationMs: 11200,
-        proofArtifactAttached: true,
-      },
-      null,
-      2
-    ),
+    defaultPayload: "",
   },
   {
     id: "R11-F67",
@@ -199,7 +188,7 @@ function InstalledWorkbench({ tabs, initial }: {
   useEffect(() => {
     setPayloadText(activeTab.defaultPayload);
     setSuccessMessage(null);
-    void loadRecords(activeTab.endpoint);
+    if (activeTab.id !== "R11-F66") void loadRecords(activeTab.endpoint);
   }, [activeTab, loadRecords]);
 
   async function handleCreate(e: React.FormEvent) {
@@ -298,7 +287,7 @@ function InstalledWorkbench({ tabs, initial }: {
           <h1 className="text-xl font-semibold">
             Batch 14 Production Workbench (R11-F66–R11-F70)
           </h1>
-          <span
+          {activeTab.id !== "R11-F66" && <span
             data-testid="batch14-health-badge"
             className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
               health === "healthy"
@@ -307,7 +296,7 @@ function InstalledWorkbench({ tabs, initial }: {
             }`}
           >
             {health === "healthy" ? "Healthy" : "Degraded"}
-          </span>
+          </span>}
         </div>
         <p className="text-sm text-muted-foreground">
           Authenticated PostgreSQL CRUD for Formal Verification, Continuous SWE-Bench Eval Harness, Provider-Agnostic Git Fabric, Cryptographic AI-Code Provenance, and Granular R22 ReBAC Path Policies.
@@ -338,6 +327,7 @@ function InstalledWorkbench({ tabs, initial }: {
           </div>
         </div>
 
+        {activeTab.id === "R11-F66" ? <FiniteContract endpoint={activeTab.endpoint} /> : <>
         <div className="rounded-lg border border-border bg-card p-4">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -445,7 +435,7 @@ function InstalledWorkbench({ tabs, initial }: {
               ))}
             </ul>
           )}
-        </div>
+        </div></>}
       </div>
     </section>
   );
