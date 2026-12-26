@@ -66,16 +66,7 @@ export const BATCH14_FEATURE_META: Readonly<
 // Zod Schemas (R11-F66..R11-F70)
 // ---------------------------------------------------------------------------
 
-export const F66CreateSchema = z.object({
-  idempotencyKey: z.string().min(4).max(128).optional(),
-  repoSlug: z.string().min(3).max(160),
-  prNumber: z.number().int().min(1),
-  solver: z.enum(["proptest", "z3", "kani"]),
-  invariantsChecked: z.number().int().min(1).max(10_000),
-  invariantViolations: z.number().int().min(0).max(10_000),
-  solverDurationMs: z.number().min(0).max(600_000),
-  proofArtifactAttached: z.boolean().default(true),
-});
+export { evaluateFormalVerification, F66CreateSchema } from "./finite-domain";
 
 export const F67CreateSchema = z.object({
   idempotencyKey: z.string().min(4).max(128).optional(),
@@ -143,38 +134,6 @@ export const Batch14PatchSchema = z.object({
 // Domain Engines (Real Node/WebCrypto + Exact Roadmap SLAs)
 // ---------------------------------------------------------------------------
 
-export function evaluateFormalVerification(
-  input: z.infer<typeof F66CreateSchema>,
-  tenantId: string
-): {
-  readonly boundedBudgetMs: number;
-  readonly solverTimedOut: boolean;
-  readonly proofArtifactSha256: string;
-  readonly slaCompliant: boolean;
-} {
-  const boundedBudgetMs = 60_000;
-  const solverTimedOut = input.solverDurationMs > boundedBudgetMs;
-  const proofArtifactSha256 = canonicalChecksum({
-    tenantId,
-    repoSlug: input.repoSlug,
-    prNumber: input.prNumber,
-    solver: input.solver,
-    invariantsChecked: input.invariantsChecked,
-    invariantViolations: input.invariantViolations,
-    solverDurationMs: input.solverDurationMs,
-  });
-  const slaCompliant =
-    input.invariantViolations === 0 &&
-    !solverTimedOut &&
-    input.proofArtifactAttached;
-
-  return {
-    boundedBudgetMs,
-    solverTimedOut,
-    proofArtifactSha256,
-    slaCompliant,
-  };
-}
 
 export function evaluateSweBenchHarness(
   input: z.infer<typeof F67CreateSchema>,

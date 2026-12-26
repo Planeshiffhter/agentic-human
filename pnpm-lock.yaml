@@ -6,6 +6,12 @@ settings:
 
 catalogs:
   default:
+    pg:
+      specifier: ^8.20.0
+      version: 8.20.0
+    '@types/pg':
+      specifier: ^8.20.0
+      version: 8.20.0
     '@base-ui/react':
       specifier: ^1.3.0
       version: 1.3.0
@@ -246,13 +252,13 @@ importers:
         specifier: 'catalog:'
         version: 25.5.0
       '@types/pg':
-        specifier: ^8.20.0
+        specifier: 'catalog:'
         version: 8.20.0
       knip:
         specifier: ^6.32.2
         version: 6.32.2
       pg:
-        specifier: ^8.20.0
+        specifier: 'catalog:'
         version: 8.20.0
       postcss:
         specifier: 8.5.26
@@ -811,6 +817,9 @@ importers:
       '@multica/views':
         specifier: workspace:*
         version: link:../../packages/views
+      '@redis/client':
+        specifier: ^5.11.0
+        version: 5.12.5
       '@tanstack/react-query':
         specifier: 'catalog:'
         version: 5.96.2(react@19.2.3)
@@ -826,6 +835,9 @@ importers:
       next:
         specifier: 'catalog:'
         version: 16.4.5(@opentelemetry/api@1.9.1)(@playwright/test@1.58.2)(@types/node@25.5.0)(babel-plugin-react-compiler@1.0.0)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
+      pg:
+        specifier: 'catalog:'
+        version: 8.20.0
       react:
         specifier: 'catalog:'
         version: 19.2.3
@@ -860,6 +872,9 @@ importers:
       '@testing-library/user-event':
         specifier: 'catalog:'
         version: 14.6.1(@testing-library/dom@10.4.1)
+      '@types/pg':
+        specifier: 'catalog:'
+        version: 8.20.0
       '@types/react':
         specifier: ^19.2.0
         version: 19.2.14
@@ -1509,6 +1524,22 @@ importers:
   packages/vitest-setup: {}
 
 packages:
+
+  '@redis/client@5.12.5':
+    resolution: {integrity: sha512-7qaWn1/N8bvc1fnQE2UkiJ1h3FKTr9FX8XNec7xKCa8eCNdl5tQDv3vPBZulFmqeUCkswWLCf7y0We99iCTC8w==}
+    engines: {node: '>= 18.19.0'}
+    peerDependencies:
+      '@node-rs/xxhash': ^1.1.0
+      '@opentelemetry/api': '>=1 <2'
+    peerDependenciesMeta:
+      '@node-rs/xxhash':
+        optional: true
+      '@opentelemetry/api':
+        optional: true
+
+  cluster-key-slot@1.1.2:
+    resolution: {integrity: sha512-RMr0FhtfXemyinomL4hrWcYJxmX6deFdCxpJzhDttxgO1+bcCnkk+9drydLVDmAMG7NE6aN/fl4F7ucU/90gAA==}
+    engines: {node: '>=0.10.0'}
 
   7zip-bin@5.2.0:
     resolution: {integrity: sha512-ukTPVhqG4jNzMro2qA9HSCSSVJN3aN7tlb+hfqYCt3ER0yWroeA2VR38MNrOHLQ/cVj+DaIMad0kFCtWWowh/A==}
@@ -12537,6 +12568,12 @@ packages:
     resolution: {integrity: sha512-bXE4cR/kVZhKZX/RjPEflHaKVhUVl85noU3v6b8apfQEc1x4A+zBxjZ4lN8LqGd6WZ3dl98pY4o717VFmoPp+A==}
 
 snapshots:
+
+  '@redis/client@5.12.5':
+    dependencies:
+      cluster-key-slot: 1.1.2
+
+  cluster-key-slot@1.1.2: {}
 
   7zip-bin@5.2.0: {}
 

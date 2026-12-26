@@ -15,9 +15,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_swarm_model_cascades_f41 (
   CONSTRAINT uq_r11_f41_tenant_idem UNIQUE (tenant_id, idempotency_key)
 );
 
-CREATE INDEX IF NOT EXISTS idx_r11_f41_tenant_updated
-  ON agentic_human_swarm_model_cascades_f41 (tenant_id, updated_at DESC);
-
 CREATE TABLE IF NOT EXISTS agentic_human_speculative_patch_races_f42 (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id TEXT NOT NULL,
@@ -30,9 +27,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_speculative_patch_races_f42 (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CONSTRAINT uq_r11_f42_tenant_idem UNIQUE (tenant_id, idempotency_key)
 );
-
-CREATE INDEX IF NOT EXISTS idx_r11_f42_tenant_updated
-  ON agentic_human_speculative_patch_races_f42 (tenant_id, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS agentic_human_token_budget_breakers_f43 (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -47,9 +41,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_token_budget_breakers_f43 (
   CONSTRAINT uq_r11_f43_tenant_idem UNIQUE (tenant_id, idempotency_key)
 );
 
-CREATE INDEX IF NOT EXISTS idx_r11_f43_tenant_updated
-  ON agentic_human_token_budget_breakers_f43 (tenant_id, updated_at DESC);
-
 CREATE TABLE IF NOT EXISTS agentic_human_firecracker_snapshot_pools_f44 (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id TEXT NOT NULL,
@@ -62,9 +53,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_firecracker_snapshot_pools_f44 (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CONSTRAINT uq_r11_f44_tenant_idem UNIQUE (tenant_id, idempotency_key)
 );
-
-CREATE INDEX IF NOT EXISTS idx_r11_f44_tenant_updated
-  ON agentic_human_firecracker_snapshot_pools_f44 (tenant_id, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS agentic_human_cow_git_worktrees_f45 (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -79,9 +67,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_cow_git_worktrees_f45 (
   CONSTRAINT uq_r11_f45_tenant_idem UNIQUE (tenant_id, idempotency_key)
 );
 
-CREATE INDEX IF NOT EXISTS idx_r11_f45_tenant_updated
-  ON agentic_human_cow_git_worktrees_f45 (tenant_id, updated_at DESC);
-
 CREATE TABLE IF NOT EXISTS agentic_human_batch9_usage_ledger (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id TEXT NOT NULL,
@@ -94,6 +79,3 @@ CREATE TABLE IF NOT EXISTS agentic_human_batch9_usage_ledger (
   audit_checksum TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-
-CREATE INDEX IF NOT EXISTS idx_r11_batch9_usage_tenant_feature
-  ON agentic_human_batch9_usage_ledger (tenant_id, feature_id, created_at DESC);

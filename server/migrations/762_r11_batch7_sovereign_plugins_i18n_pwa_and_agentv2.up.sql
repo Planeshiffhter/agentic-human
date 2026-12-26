@@ -15,9 +15,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_deployment_release_meta_f31 (
   CONSTRAINT uq_r11_f31_tenant_idem UNIQUE (tenant_id, idempotency_key)
 );
 
-CREATE INDEX IF NOT EXISTS idx_r11_f31_tenant_updated
-  ON agentic_human_deployment_release_meta_f31 (tenant_id, updated_at DESC);
-
 CREATE TABLE IF NOT EXISTS agentic_human_installed_extensions_f32 (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id TEXT NOT NULL,
@@ -30,9 +27,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_installed_extensions_f32 (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CONSTRAINT uq_r11_f32_tenant_idem UNIQUE (tenant_id, idempotency_key)
 );
-
-CREATE INDEX IF NOT EXISTS idx_r11_f32_tenant_updated
-  ON agentic_human_installed_extensions_f32 (tenant_id, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS agentic_human_i18n_override_bundles_f33 (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -47,9 +41,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_i18n_override_bundles_f33 (
   CONSTRAINT uq_r11_f33_tenant_idem UNIQUE (tenant_id, idempotency_key)
 );
 
-CREATE INDEX IF NOT EXISTS idx_r11_f33_tenant_updated
-  ON agentic_human_i18n_override_bundles_f33 (tenant_id, updated_at DESC);
-
 CREATE TABLE IF NOT EXISTS agentic_human_mobile_sync_cursors_f34 (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id TEXT NOT NULL,
@@ -62,9 +53,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_mobile_sync_cursors_f34 (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CONSTRAINT uq_r11_f34_tenant_idem UNIQUE (tenant_id, idempotency_key)
 );
-
-CREATE INDEX IF NOT EXISTS idx_r11_f34_tenant_updated
-  ON agentic_human_mobile_sync_cursors_f34 (tenant_id, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS agentic_human_autonomous_agent_runs_f35 (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -79,9 +67,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_autonomous_agent_runs_f35 (
   CONSTRAINT uq_r11_f35_tenant_idem UNIQUE (tenant_id, idempotency_key)
 );
 
-CREATE INDEX IF NOT EXISTS idx_r11_f35_tenant_updated
-  ON agentic_human_autonomous_agent_runs_f35 (tenant_id, updated_at DESC);
-
 CREATE TABLE IF NOT EXISTS agentic_human_batch7_usage_ledger (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id TEXT NOT NULL,
@@ -94,6 +79,3 @@ CREATE TABLE IF NOT EXISTS agentic_human_batch7_usage_ledger (
   audit_checksum TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-
-CREATE INDEX IF NOT EXISTS idx_r11_batch7_usage_tenant_feature
-  ON agentic_human_batch7_usage_ledger (tenant_id, feature_id, created_at DESC);
