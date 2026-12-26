@@ -1,5 +1,9 @@
 "use client";
 
+import { UnavailableBatch, useInstalledTabs } from "./installed-tabs";
+
+import { workspaceRequest } from "./workspace-request";
+
 import { useCallback, useEffect, useState } from "react";
 
 interface Batch12Record {
@@ -170,9 +174,18 @@ const FEATURE_TABS: readonly FeatureTabConfig[] = [
 ];
 
 export function Batch12Workbench() {
-  const [activeTabId, setActiveTabId] = useState<FeatureTabConfig["id"]>("R11-F56");
+  const { tabs, initial } = useInstalledTabs(FEATURE_TABS);
+  if (!initial) return <UnavailableBatch />;
+  return <InstalledWorkbench key={initial.endpoint} tabs={tabs} initial={initial} />;
+}
+
+function InstalledWorkbench({ tabs, initial }: {
+  readonly tabs: typeof FEATURE_TABS;
+  readonly initial: (typeof FEATURE_TABS)[number];
+}) {
+  const [activeTabId, setActiveTabId] = useState<FeatureTabConfig["id"]>(initial.id);
   const activeTab =
-    FEATURE_TABS.find((t) => t.id === activeTabId) ?? FEATURE_TABS[0]!;
+    tabs.find((t) => t.id === activeTabId) ?? initial;
 
   const [payloadText, setPayloadText] = useState<string>(activeTab.defaultPayload);
   const [records, setRecords] = useState<readonly Batch12Record[]>([]);
@@ -186,7 +199,7 @@ export function Batch12Workbench() {
     setLoading(true);
     setErrorMessage(null);
     try {
-      const res = await fetch(endpoint, {
+      const res = await workspaceRequest(endpoint, {
         method: "GET",
         credentials: "include",
       });
@@ -228,7 +241,7 @@ export function Batch12Workbench() {
     setSuccessMessage(null);
     try {
       const parsed = JSON.parse(payloadText) as Record<string, unknown>;
-      const res = await fetch(activeTab.endpoint, {
+      const res = await workspaceRequest(activeTab.endpoint, {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
@@ -262,7 +275,7 @@ export function Batch12Workbench() {
   async function handleComplete(rec: Batch12Record) {
     setErrorMessage(null);
     setSuccessMessage(null);
-    const res = await fetch(activeTab.endpoint, {
+    const res = await workspaceRequest(activeTab.endpoint, {
       method: "PATCH",
       credentials: "include",
       headers: { "Content-Type": "application/json" },
@@ -289,7 +302,7 @@ export function Batch12Workbench() {
   async function handleDelete(rec: Batch12Record) {
     setErrorMessage(null);
     setSuccessMessage(null);
-    const res = await fetch(
+    const res = await workspaceRequest(
       `${activeTab.endpoint}?id=${encodeURIComponent(rec.id)}`,
       {
         method: "DELETE",
@@ -335,7 +348,7 @@ export function Batch12Workbench() {
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap gap-2" role="tablist">
-            {FEATURE_TABS.map((tab) => {
+            {tabs.map((tab) => {
               const selected = tab.id === activeTab.id;
               return (
                 <button

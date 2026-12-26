@@ -13,9 +13,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_agent_terminal_panes_f51 (
   CONSTRAINT uq_r11_f51_tenant_idem UNIQUE (tenant_id, idempotency_key)
 );
 
-CREATE INDEX IF NOT EXISTS idx_r11_f51_tenant_updated
-  ON agentic_human_agent_terminal_panes_f51 (tenant_id, updated_at DESC);
-
 CREATE TABLE IF NOT EXISTS agentic_human_midflight_steers_f52 (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id TEXT NOT NULL,
@@ -28,9 +25,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_midflight_steers_f52 (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CONSTRAINT uq_r11_f52_tenant_idem UNIQUE (tenant_id, idempotency_key)
 );
-
-CREATE INDEX IF NOT EXISTS idx_r11_f52_tenant_updated
-  ON agentic_human_midflight_steers_f52 (tenant_id, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS agentic_human_war_room_sessions_f53 (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -45,9 +39,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_war_room_sessions_f53 (
   CONSTRAINT uq_r11_f53_tenant_idem UNIQUE (tenant_id, idempotency_key)
 );
 
-CREATE INDEX IF NOT EXISTS idx_r11_f53_tenant_updated
-  ON agentic_human_war_room_sessions_f53 (tenant_id, updated_at DESC);
-
 CREATE TABLE IF NOT EXISTS agentic_human_hybrid_burst_daemons_f54 (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id TEXT NOT NULL,
@@ -60,9 +51,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_hybrid_burst_daemons_f54 (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CONSTRAINT uq_r11_f54_tenant_idem UNIQUE (tenant_id, idempotency_key)
 );
-
-CREATE INDEX IF NOT EXISTS idx_r11_f54_tenant_updated
-  ON agentic_human_hybrid_burst_daemons_f54 (tenant_id, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS agentic_human_zero_trust_secret_brokers_f55 (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -77,9 +65,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_zero_trust_secret_brokers_f55 (
   CONSTRAINT uq_r11_f55_tenant_idem UNIQUE (tenant_id, idempotency_key)
 );
 
-CREATE INDEX IF NOT EXISTS idx_r11_f55_tenant_updated
-  ON agentic_human_zero_trust_secret_brokers_f55 (tenant_id, updated_at DESC);
-
 CREATE TABLE IF NOT EXISTS agentic_human_batch11_usage_ledger (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id TEXT NOT NULL,
@@ -92,6 +77,3 @@ CREATE TABLE IF NOT EXISTS agentic_human_batch11_usage_ledger (
   audit_checksum TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-
-CREATE INDEX IF NOT EXISTS idx_r11_batch11_ledger_tenant_created
-  ON agentic_human_batch11_usage_ledger (tenant_id, created_at DESC);

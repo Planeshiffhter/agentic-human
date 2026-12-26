@@ -1,0 +1,1 @@
+DROP INDEX CONCURRENTLY IF EXISTS idx_f80_tenant_updated;

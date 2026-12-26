@@ -1,5 +1,9 @@
 "use client";
 
+import { UnavailableBatch, useInstalledTabs } from "./installed-tabs";
+
+import { workspaceRequest } from "./workspace-request";
+
 import { useCallback, useEffect, useState } from "react";
 
 interface Batch16Record {
@@ -135,18 +139,23 @@ const FEATURE_TABS: readonly FeatureTabConfig[] = [
   },
 ];
 
-export function Batch16Workbench({
-  workspaceId = "ws-default",
-}: {
-  readonly workspaceId?: string;
+export function Batch16Workbench() {
+  const { tabs, initial } = useInstalledTabs(FEATURE_TABS);
+  if (!initial) return <UnavailableBatch />;
+  return <InstalledWorkbench key={initial.endpoint} tabs={tabs} initial={initial} />;
+}
+
+function InstalledWorkbench({ tabs, initial }: {
+  readonly tabs: typeof FEATURE_TABS;
+  readonly initial: (typeof FEATURE_TABS)[number];
 }) {
-  const [activeTab, setActiveTab] = useState<FeatureTabConfig>(FEATURE_TABS[0]!);
+  const [activeTab, setActiveTab] = useState<FeatureTabConfig>(initial);
   const [records, setRecords] = useState<readonly Batch16Record[]>([]);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [payloadDraft, setPayloadDraft] = useState(
-    FEATURE_TABS[0]!.defaultPayload
+    initial.defaultPayload
   );
   const [healthState, setHealthState] = useState<"healthy" | "degraded">(
     "healthy"
@@ -155,9 +164,8 @@ export function Batch16Workbench({
   const authHeaders = useCallback(
     () => ({
       "Content-Type": "application/json",
-      "x-r11-workspace-id": workspaceId,
     }),
-    [workspaceId]
+    []
   );
 
   const loadRecords = useCallback(
@@ -165,7 +173,7 @@ export function Batch16Workbench({
       setLoading(true);
       setErrorMsg(null);
       try {
-        const res = await fetch(tab.endpoint, {
+        const res = await workspaceRequest(tab.endpoint, {
           method: "GET",
           headers: authHeaders(),
         });
@@ -217,7 +225,7 @@ export function Batch16Workbench({
     }
 
     try {
-      const res = await fetch(activeTab.endpoint, {
+      const res = await workspaceRequest(activeTab.endpoint, {
         method: "POST",
         headers: authHeaders(),
         body: JSON.stringify(parsed),
@@ -247,7 +255,7 @@ export function Batch16Workbench({
     setSuccessMsg(null);
     const nextStatus = record.status === "paused" ? "active" : "paused";
     try {
-      const res = await fetch(activeTab.endpoint, {
+      const res = await workspaceRequest(activeTab.endpoint, {
         method: "PATCH",
         headers: authHeaders(),
         body: JSON.stringify({
@@ -273,7 +281,7 @@ export function Batch16Workbench({
     setErrorMsg(null);
     setSuccessMsg(null);
     try {
-      const res = await fetch(
+      const res = await workspaceRequest(
         `${activeTab.endpoint}?id=${encodeURIComponent(record.id)}`,
         {
           method: "DELETE",
@@ -316,7 +324,7 @@ export function Batch16Workbench({
       </div>
 
       <div className="flex flex-wrap gap-2">
-        {FEATURE_TABS.map((tab) => (
+        {tabs.map((tab) => (
           <button
             key={tab.id}
             type="button"

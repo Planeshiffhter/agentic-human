@@ -1441,6 +1441,10 @@ func (h *Handler) DeleteWorkspace(w http.ResponseWriter, r *http.Request) {
 			run:  func() error { return lockWorkspaceTaskOwners(ctx, qtx, requester.WorkspaceID) },
 		},
 		{
+			name: "delete R11 records and usage ledgers",
+			run:  func() error { return deleteR11Workspace(ctx, tx, uuid.UUID(requester.WorkspaceID.Bytes).String()) },
+		},
+		{
 			name: "prepare relationship graph",
 			run:  func() error { return qtx.PrepareWorkspaceDeletionLinks(ctx, requester.WorkspaceID) },
 		},

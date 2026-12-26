@@ -206,6 +206,1171 @@ type AgentToLabel struct {
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
 }
 
+type AgenticHumanAdversarialCriticsF63 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanAgentTerminalPanesF51 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanAiProvenancesF69 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanAiRoutingTracesF10 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanApiKeyGrantsF16 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanAstConflictResolversF58 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanAudioMediaSessionsF29 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanAutonomousAgentRunsF35 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanAutonomousNlExecF80 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanBatch10UsageLedger struct {
+	ID            pgtype.UUID        `json:"id"`
+	TenantID      string             `json:"tenant_id"`
+	FeatureID     string             `json:"feature_id"`
+	ActorID       string             `json:"actor_id"`
+	Operation     string             `json:"operation"`
+	UnitsConsumed pgtype.Numeric     `json:"units_consumed"`
+	LatencyMs     float64            `json:"latency_ms"`
+	RecordID      pgtype.UUID        `json:"record_id"`
+	AuditChecksum string             `json:"audit_checksum"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
+type AgenticHumanBatch11UsageLedger struct {
+	ID            pgtype.UUID        `json:"id"`
+	TenantID      string             `json:"tenant_id"`
+	FeatureID     string             `json:"feature_id"`
+	ActorID       string             `json:"actor_id"`
+	Operation     string             `json:"operation"`
+	UnitsConsumed pgtype.Numeric     `json:"units_consumed"`
+	LatencyMs     float64            `json:"latency_ms"`
+	RecordID      pgtype.UUID        `json:"record_id"`
+	AuditChecksum string             `json:"audit_checksum"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
+type AgenticHumanBatch12UsageLedger struct {
+	ID           pgtype.UUID        `json:"id"`
+	TenantID     string             `json:"tenant_id"`
+	FeatureID    string             `json:"feature_id"`
+	Operation    string             `json:"operation"`
+	Units        int32              `json:"units"`
+	LatencyMs    float64            `json:"latency_ms"`
+	ActorID      string             `json:"actor_id"`
+	MetadataJson []byte             `json:"metadata_json"`
+	RecordedAt   pgtype.Timestamptz `json:"recorded_at"`
+}
+
+type AgenticHumanBatch13UsageLedger struct {
+	ID           pgtype.UUID        `json:"id"`
+	TenantID     string             `json:"tenant_id"`
+	FeatureID    string             `json:"feature_id"`
+	Operation    string             `json:"operation"`
+	Units        int32              `json:"units"`
+	LatencyMs    float64            `json:"latency_ms"`
+	ActorID      string             `json:"actor_id"`
+	MetadataJson []byte             `json:"metadata_json"`
+	RecordedAt   pgtype.Timestamptz `json:"recorded_at"`
+}
+
+type AgenticHumanBatch14UsageLedger struct {
+	ID           pgtype.UUID        `json:"id"`
+	TenantID     string             `json:"tenant_id"`
+	FeatureID    string             `json:"feature_id"`
+	Operation    string             `json:"operation"`
+	Units        int32              `json:"units"`
+	LatencyMs    pgtype.Numeric     `json:"latency_ms"`
+	ActorID      string             `json:"actor_id"`
+	MetadataJson []byte             `json:"metadata_json"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+}
+
+type AgenticHumanBatch15UsageLedger struct {
+	ID           pgtype.UUID        `json:"id"`
+	TenantID     string             `json:"tenant_id"`
+	FeatureID    string             `json:"feature_id"`
+	Operation    string             `json:"operation"`
+	Units        int32              `json:"units"`
+	LatencyMs    pgtype.Numeric     `json:"latency_ms"`
+	ActorID      string             `json:"actor_id"`
+	MetadataJson []byte             `json:"metadata_json"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+}
+
+type AgenticHumanBatch16UsageLedger struct {
+	ID           pgtype.UUID        `json:"id"`
+	TenantID     string             `json:"tenant_id"`
+	FeatureID    string             `json:"feature_id"`
+	Operation    string             `json:"operation"`
+	Units        int32              `json:"units"`
+	LatencyMs    pgtype.Numeric     `json:"latency_ms"`
+	ActorID      string             `json:"actor_id"`
+	MetadataJson []byte             `json:"metadata_json"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+}
+
+type AgenticHumanBatch2UsageLedger struct {
+	ID            pgtype.UUID        `json:"id"`
+	TenantID      string             `json:"tenant_id"`
+	FeatureID     string             `json:"feature_id"`
+	ActorID       string             `json:"actor_id"`
+	Operation     string             `json:"operation"`
+	UnitsConsumed int32              `json:"units_consumed"`
+	LatencyMs     float64            `json:"latency_ms"`
+	RecordID      pgtype.Text        `json:"record_id"`
+	AuditChecksum string             `json:"audit_checksum"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
+type AgenticHumanBatch3UsageLedger struct {
+	ID            pgtype.UUID        `json:"id"`
+	TenantID      string             `json:"tenant_id"`
+	FeatureID     string             `json:"feature_id"`
+	ActorID       string             `json:"actor_id"`
+	Operation     string             `json:"operation"`
+	UnitsConsumed int32              `json:"units_consumed"`
+	LatencyMs     float64            `json:"latency_ms"`
+	RecordID      pgtype.Text        `json:"record_id"`
+	AuditChecksum string             `json:"audit_checksum"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
+type AgenticHumanBatch4UsageLedger struct {
+	ID            pgtype.UUID        `json:"id"`
+	TenantID      string             `json:"tenant_id"`
+	FeatureID     string             `json:"feature_id"`
+	ActorID       string             `json:"actor_id"`
+	Operation     string             `json:"operation"`
+	UnitsConsumed int32              `json:"units_consumed"`
+	LatencyMs     float64            `json:"latency_ms"`
+	RecordID      pgtype.Text        `json:"record_id"`
+	AuditChecksum string             `json:"audit_checksum"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
+type AgenticHumanBatch5UsageLedger struct {
+	ID            pgtype.UUID        `json:"id"`
+	TenantID      string             `json:"tenant_id"`
+	FeatureID     string             `json:"feature_id"`
+	ActorID       string             `json:"actor_id"`
+	Operation     string             `json:"operation"`
+	UnitsConsumed int32              `json:"units_consumed"`
+	LatencyMs     float64            `json:"latency_ms"`
+	RecordID      pgtype.Text        `json:"record_id"`
+	AuditChecksum string             `json:"audit_checksum"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
+type AgenticHumanBatch6UsageLedger struct {
+	ID            pgtype.UUID        `json:"id"`
+	TenantID      string             `json:"tenant_id"`
+	FeatureID     string             `json:"feature_id"`
+	ActorID       string             `json:"actor_id"`
+	Operation     string             `json:"operation"`
+	UnitsConsumed int32              `json:"units_consumed"`
+	LatencyMs     float64            `json:"latency_ms"`
+	RecordID      pgtype.Text        `json:"record_id"`
+	AuditChecksum string             `json:"audit_checksum"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
+type AgenticHumanBatch7UsageLedger struct {
+	ID            pgtype.UUID        `json:"id"`
+	TenantID      string             `json:"tenant_id"`
+	FeatureID     string             `json:"feature_id"`
+	ActorID       string             `json:"actor_id"`
+	Operation     string             `json:"operation"`
+	UnitsConsumed int32              `json:"units_consumed"`
+	LatencyMs     float64            `json:"latency_ms"`
+	RecordID      pgtype.Text        `json:"record_id"`
+	AuditChecksum string             `json:"audit_checksum"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
+type AgenticHumanBatch8UsageLedger struct {
+	ID            pgtype.UUID        `json:"id"`
+	TenantID      string             `json:"tenant_id"`
+	FeatureID     string             `json:"feature_id"`
+	ActorID       string             `json:"actor_id"`
+	Operation     string             `json:"operation"`
+	UnitsConsumed int32              `json:"units_consumed"`
+	LatencyMs     float64            `json:"latency_ms"`
+	RecordID      pgtype.Text        `json:"record_id"`
+	AuditChecksum string             `json:"audit_checksum"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
+type AgenticHumanBatch9UsageLedger struct {
+	ID            pgtype.UUID        `json:"id"`
+	TenantID      string             `json:"tenant_id"`
+	FeatureID     string             `json:"feature_id"`
+	ActorID       string             `json:"actor_id"`
+	Operation     string             `json:"operation"`
+	UnitsConsumed int32              `json:"units_consumed"`
+	LatencyMs     float64            `json:"latency_ms"`
+	RecordID      pgtype.Text        `json:"record_id"`
+	AuditChecksum string             `json:"audit_checksum"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
+type AgenticHumanBillingEntitlementsF20 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanChatSwarmBridgesF72 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanCiQualitySnapshotsF15 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanCloudeventsOutboxF13 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanCodebaseArchMapsF62 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanCollabCrdtSnapshotsF22 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanCommsDeliveryLogF26 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanCoreF01StateF01 struct {
+	ID             string             `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	DeletedAt      pgtype.Timestamptz `json:"deleted_at"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanCoreF02StateF02 struct {
+	ID             string             `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	DeletedAt      pgtype.Timestamptz `json:"deleted_at"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanCoreF02UsageLedger struct {
+	ID            string             `json:"id"`
+	TenantID      string             `json:"tenant_id"`
+	ResourceID    string             `json:"resource_id"`
+	UnitsConsumed int32              `json:"units_consumed"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
+type AgenticHumanCoreF03StateF03 struct {
+	ID             string             `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	DeletedAt      pgtype.Timestamptz `json:"deleted_at"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanCoreF04StateF04 struct {
+	ID             string             `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	PrevChecksum   string             `json:"prev_checksum"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	DeletedAt      pgtype.Timestamptz `json:"deleted_at"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanCoreF05StateF05 struct {
+	ID             string             `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	ApprovalSeal   string             `json:"approval_seal"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	DeletedAt      pgtype.Timestamptz `json:"deleted_at"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanCoreF06StateF06 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanCoreF07StateF07 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanCoreF08StateF08 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanCowGitWorktreesF45 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanCrossRepoRefactorsF60 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanDagTaskDecomposersF46 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanDepMigrationsF71 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanDeploymentReleaseMetaF31 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanDesktopRuntimeManifestsF39 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanDeterministicReplaysF65 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanDocumentExportJobsF24 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanEcosystemFederationLinksF37 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanEnterpriseScimSyncF27 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanEphemeralPreviewEnvsF47 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanExperimentAssignmentsF25 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanFinopsVelocityF76 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanFirecrackerSnapshotPoolsF44 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanFormalVerificationsF66 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanGitFabricsF68 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanGraphSyncEntitiesF28 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanHermeticBuildCachesF48 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanHybridBurstDaemonsF54 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanI18nOverrideBundlesF33 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanInlineDiffHunksF50 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanInstalledExtensionsF32 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanMcpToolInvocationsF12 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanMidflightSteersF52 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanMobileSyncCursorsF34 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanMutationGatesF64 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanOcrExtractionJobsF30 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanOnboardingProgressF19 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanOncallTriagesF74 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanOpenweightEconomicsF79 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanOssBountySwarmsF78 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanPerfBenchmarkRunsF21 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanPlaneEpicSyncsF73 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanPlatformIntegrationWavesF40 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanPrReviewRemediationsF61 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanRebacPathPoliciesF70 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanRegionalShardDirectoryF36 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanReliabilityIncidentsF09 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanReportSchedulesF23 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanSandboxEgressFirewallsF56 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanSearchSyncCheckpointsF14 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanSecurityAuditLedgerF18 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanSovereignK8sRunnersF57 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanSpeculativePatchRacesF42 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanStackedPrQueuesF59 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanStandaloneWebProfilesF38 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanStoragePartitionCatalogF17 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanSwarmMarketplaceF77 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanSwarmModelCascadesF41 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanSwebenchEvalsF67 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanTelemetrySloWindowsF11 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanTokenBudgetBreakersF43 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanVisualE2esF75 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanWarRoomSessionsF53 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanYjsSpecCanvasesF49 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AgenticHumanZeroTrustSecretBrokersF55 struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	PayloadJson    []byte             `json:"payload_json"`
+	AuditChecksum  string             `json:"audit_checksum"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
 type AppActionRequest struct {
 	ID                pgtype.UUID        `json:"id"`
 	WorkspaceID       pgtype.UUID        `json:"workspace_id"`

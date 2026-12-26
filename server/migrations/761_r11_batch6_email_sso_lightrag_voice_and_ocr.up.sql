@@ -15,9 +15,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_comms_delivery_log_f26 (
   CONSTRAINT uq_r11_f26_tenant_idem UNIQUE (tenant_id, idempotency_key)
 );
 
-CREATE INDEX IF NOT EXISTS idx_r11_f26_tenant_updated
-  ON agentic_human_comms_delivery_log_f26 (tenant_id, updated_at DESC);
-
 CREATE TABLE IF NOT EXISTS agentic_human_enterprise_scim_sync_f27 (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id TEXT NOT NULL,
@@ -30,9 +27,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_enterprise_scim_sync_f27 (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CONSTRAINT uq_r11_f27_tenant_idem UNIQUE (tenant_id, idempotency_key)
 );
-
-CREATE INDEX IF NOT EXISTS idx_r11_f27_tenant_updated
-  ON agentic_human_enterprise_scim_sync_f27 (tenant_id, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS agentic_human_graph_sync_entities_f28 (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -47,9 +41,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_graph_sync_entities_f28 (
   CONSTRAINT uq_r11_f28_tenant_idem UNIQUE (tenant_id, idempotency_key)
 );
 
-CREATE INDEX IF NOT EXISTS idx_r11_f28_tenant_updated
-  ON agentic_human_graph_sync_entities_f28 (tenant_id, updated_at DESC);
-
 CREATE TABLE IF NOT EXISTS agentic_human_audio_media_sessions_f29 (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id TEXT NOT NULL,
@@ -62,9 +53,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_audio_media_sessions_f29 (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CONSTRAINT uq_r11_f29_tenant_idem UNIQUE (tenant_id, idempotency_key)
 );
-
-CREATE INDEX IF NOT EXISTS idx_r11_f29_tenant_updated
-  ON agentic_human_audio_media_sessions_f29 (tenant_id, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS agentic_human_ocr_extraction_jobs_f30 (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -79,9 +67,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_ocr_extraction_jobs_f30 (
   CONSTRAINT uq_r11_f30_tenant_idem UNIQUE (tenant_id, idempotency_key)
 );
 
-CREATE INDEX IF NOT EXISTS idx_r11_f30_tenant_updated
-  ON agentic_human_ocr_extraction_jobs_f30 (tenant_id, updated_at DESC);
-
 CREATE TABLE IF NOT EXISTS agentic_human_batch6_usage_ledger (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id TEXT NOT NULL,
@@ -94,6 +79,3 @@ CREATE TABLE IF NOT EXISTS agentic_human_batch6_usage_ledger (
   audit_checksum TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-
-CREATE INDEX IF NOT EXISTS idx_r11_batch6_usage_tenant_feature
-  ON agentic_human_batch6_usage_ledger (tenant_id, feature_id, created_at DESC);
