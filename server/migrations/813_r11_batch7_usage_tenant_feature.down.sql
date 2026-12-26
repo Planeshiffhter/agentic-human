@@ -1,0 +1,1 @@
+DROP INDEX CONCURRENTLY IF EXISTS idx_r11_batch7_usage_tenant_feature;

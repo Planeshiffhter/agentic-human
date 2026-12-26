@@ -1,5 +1,10 @@
 "use client";
 
+import { ReleaseReport } from "./release-report";
+import { UnavailableBatch, useInstalledTabs } from "./installed-tabs";
+
+import { workspaceRequest } from "./workspace-request";
+
 import { useCallback, useEffect, useState } from "react";
 import type { Batch9FeatureKey, Batch9Record } from "@/lib/r11/batch9/repository";
 
@@ -33,13 +38,7 @@ const BATCH9_TABS: readonly FeatureTabMeta[] = [
     title: "Speculative Patch Racing",
     endpoint: "/api/v2/r11/patch-racing",
     aliasEndpoint: "/api/v2/agentic_human/speculative-parallel-patch-racing",
-    defaultPayload: {
-      issuePriority: "P0",
-      candidates: [
-        { modelId: "model-a", testsPassed: true, diffLines: 24, durationMs: 3200, patchDigest: "sha256-aaa11111" },
-        { modelId: "model-b", testsPassed: true, diffLines: 14, durationMs: 2900, patchDigest: "sha256-bbb22222" },
-      ],
-    },
+    defaultPayload: {},
   },
   {
     key: "f43",
@@ -90,23 +89,32 @@ const BATCH9_TABS: readonly FeatureTabMeta[] = [
 type LoadStatus = "loading" | "ready" | "error" | "degraded";
 
 export function Batch9Workbench() {
-  const [activeKey, setActiveKey] = useState<Batch9FeatureKey>("f41");
+  const { tabs, initial } = useInstalledTabs(BATCH9_TABS);
+  if (!initial) return <UnavailableBatch />;
+  return <InstalledWorkbench key={initial.endpoint} tabs={tabs} initial={initial} />;
+}
+
+function InstalledWorkbench({ tabs, initial }: {
+  readonly tabs: typeof BATCH9_TABS;
+  readonly initial: (typeof BATCH9_TABS)[number];
+}) {
+  const [activeKey, setActiveKey] = useState<Batch9FeatureKey>(initial.key);
   const [records, setRecords] = useState<readonly Batch9Record[]>([]);
   const [loadStatus, setLoadStatus] = useState<LoadStatus>("loading");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [payloadText, setPayloadText] = useState<string>(() =>
-    JSON.stringify(BATCH9_TABS[0]?.defaultPayload ?? {}, null, 2)
+    JSON.stringify(initial.defaultPayload ?? {}, null, 2)
   );
   const [submitting, setSubmitting] = useState(false);
 
-  const activeTab = BATCH9_TABS.find((t) => t.key === activeKey) ?? BATCH9_TABS[0]!;
+  const activeTab = tabs.find((t) => t.key === activeKey) ?? initial;
 
   const fetchRecords = useCallback(async (endpoint: string) => {
     setLoadStatus("loading");
     setErrorMessage(null);
     try {
-      const res = await fetch(endpoint, {
+      const res = await workspaceRequest(endpoint, {
         method: "GET",
         headers: { Accept: "application/json" },
         cache: "no-store",
@@ -129,6 +137,7 @@ export function Batch9Workbench() {
   }, []);
 
   useEffect(() => {
+    if (activeTab.featureId === "R11-F42") return;
     setPayloadText(JSON.stringify(activeTab.defaultPayload, null, 2));
     setSuccessMessage(null);
     void fetchRecords(activeTab.endpoint);
@@ -140,7 +149,7 @@ export function Batch9Workbench() {
     setSuccessMessage(null);
     try {
       const parsed = JSON.parse(payloadText) as Record<string, unknown>;
-      const res = await fetch(activeTab.endpoint, {
+      const res = await workspaceRequest(activeTab.endpoint, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -168,7 +177,7 @@ export function Batch9Workbench() {
   async function handleBumpStatus(record: Batch9Record) {
     setErrorMessage(null);
     setSuccessMessage(null);
-    const res = await fetch(activeTab.endpoint, {
+    const res = await workspaceRequest(activeTab.endpoint, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -190,7 +199,7 @@ export function Batch9Workbench() {
   async function handleDelete(record: Batch9Record) {
     setErrorMessage(null);
     setSuccessMessage(null);
-    const res = await fetch(activeTab.endpoint, {
+    const res = await workspaceRequest(activeTab.endpoint, {
       method: "DELETE",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id: record.id }),
@@ -231,7 +240,7 @@ export function Batch9Workbench() {
       </header>
 
       <nav aria-label="Batch 9 Features" className="flex flex-wrap gap-2">
-        {BATCH9_TABS.map((tab) => (
+        {tabs.map((tab) => (
           <button
             key={tab.key}
             type="button"
@@ -247,6 +256,7 @@ export function Batch9Workbench() {
           </button>
         ))}
       </nav>
+      {activeTab.featureId === "R11-F42" ? <ReleaseReport title="Patch race" endpoint={activeTab.endpoint} instructions="Use scripts/r11-patch-racing.mjs to test three P0 fixes against the same failing baseline. The smallest passing patch wins. Commit order resolves ties." /> : <>
 
       <div className="rounded-lg border p-4">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -341,6 +351,7 @@ export function Batch9Workbench() {
           </ul>
         )}
       </div>
+      </>}
     </section>
   );
 }

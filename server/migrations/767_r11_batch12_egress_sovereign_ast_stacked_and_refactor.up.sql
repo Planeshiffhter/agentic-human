@@ -14,8 +14,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_sandbox_egress_firewalls_f56 (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (tenant_id, idempotency_key)
 );
-CREATE INDEX IF NOT EXISTS idx_r11_f56_tenant_updated
-  ON agentic_human_sandbox_egress_firewalls_f56 (tenant_id, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS agentic_human_sovereign_k8s_runners_f57 (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -29,8 +27,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_sovereign_k8s_runners_f57 (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (tenant_id, idempotency_key)
 );
-CREATE INDEX IF NOT EXISTS idx_r11_f57_tenant_updated
-  ON agentic_human_sovereign_k8s_runners_f57 (tenant_id, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS agentic_human_ast_conflict_resolvers_f58 (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -44,8 +40,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_ast_conflict_resolvers_f58 (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (tenant_id, idempotency_key)
 );
-CREATE INDEX IF NOT EXISTS idx_r11_f58_tenant_updated
-  ON agentic_human_ast_conflict_resolvers_f58 (tenant_id, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS agentic_human_stacked_pr_queues_f59 (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -59,8 +53,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_stacked_pr_queues_f59 (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (tenant_id, idempotency_key)
 );
-CREATE INDEX IF NOT EXISTS idx_r11_f59_tenant_updated
-  ON agentic_human_stacked_pr_queues_f59 (tenant_id, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS agentic_human_cross_repo_refactors_f60 (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -74,8 +66,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_cross_repo_refactors_f60 (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (tenant_id, idempotency_key)
 );
-CREATE INDEX IF NOT EXISTS idx_r11_f60_tenant_updated
-  ON agentic_human_cross_repo_refactors_f60 (tenant_id, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS agentic_human_batch12_usage_ledger (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -88,5 +78,3 @@ CREATE TABLE IF NOT EXISTS agentic_human_batch12_usage_ledger (
   metadata_json JSONB NOT NULL DEFAULT '{}'::jsonb,
   recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-CREATE INDEX IF NOT EXISTS idx_r11_batch12_ledger_tenant_recorded
-  ON agentic_human_batch12_usage_ledger (tenant_id, recorded_at DESC);

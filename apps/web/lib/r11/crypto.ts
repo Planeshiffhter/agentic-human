@@ -35,7 +35,7 @@ export function hmacSha256Hex(payload: string, secret: string): string {
 }
 
 export function constantTimeEqualHex(a: string, b: string): boolean {
-  if (a.length !== b.length || a.length === 0 || a.length % 2 !== 0) {
+  if (a.length !== b.length || a.length === 0 || a.length % 2 !== 0 || !/^[a-f0-9]+$/i.test(a) || !/^[a-f0-9]+$/i.test(b)) {
     return false;
   }
   const bufA = Buffer.from(a, "hex");
@@ -90,7 +90,7 @@ function sortKeysDeep(value: unknown): unknown {
     const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) =>
       a.localeCompare(b)
     );
-    const out: Record<string, unknown> = {};
+    const out: Record<string, unknown> = Object.create(null);
     for (const [k, v] of entries) {
       out[k] = sortKeysDeep(v);
     }

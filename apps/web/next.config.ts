@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { R11_PRODUCTION_CATALOG } from "./lib/r11/catalog";
 import type { NextConfig } from "next";
 import { config } from "dotenv";
 import { resolve } from "path";
@@ -38,7 +40,14 @@ const allowedDevOrigins = process.env.CORS_ALLOWED_ORIGINS
       .filter(Boolean)
   : undefined;
 
+// Determine availability from this checkout at build time. A standalone image
+// does not ship the App Router source tree.
+const r11Installed = R11_PRODUCTION_CATALOG.filter((item) =>
+  [item.restPath, item.aliasPath].every((path) => existsSync(resolve(__dirname, "app", path.slice(1), "route.ts"))),
+).map((item) => item.featureId);
+
 const nextConfig: NextConfig = {
+  env: { R11_INSTALLED_IDS: r11Installed.join(",") },
   ...(process.env.STANDALONE === "true" ? { output: "standalone" as const } : {}),
   // Otherwise `next dev` writes a generic apps/web/AGENTS.md; agent guidance
   // lives in the root AGENTS.md.

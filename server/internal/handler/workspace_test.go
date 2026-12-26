@@ -602,6 +602,8 @@ RETURNING id
 `, neighborSlug).Scan(&neighborWorkspaceID)
 	t.Cleanup(func() {
 		for _, workspaceID := range []string{targetWorkspaceID, neighborWorkspaceID} {
+			_, _ = testPool.Exec(context.Background(), "DELETE FROM agentic_human_core_f02_usage_ledger WHERE tenant_id=$1", workspaceID)
+			_, _ = testPool.Exec(context.Background(), "DELETE FROM agentic_human_core_f02_state_f02 WHERE tenant_id=$1", workspaceID)
 			_, _ = testPool.Exec(context.Background(), `DELETE FROM workspace WHERE id = $1`, workspaceID)
 			_, _ = testPool.Exec(context.Background(), `DELETE FROM task_usage_hourly_dirty WHERE workspace_id = $1`, workspaceID)
 			_, _ = testPool.Exec(context.Background(), `DELETE FROM runtime_profile WHERE workspace_id = $1`, workspaceID)
@@ -624,6 +626,8 @@ VALUES ($1, $2, 'owner')
 		{workspaceID: neighborWorkspaceID, mediaKey: neighborMediaKey},
 	}
 	for _, fixture := range fixtures {
+		dbfx.Exec(t, "INSERT INTO agentic_human_core_f02_state_f02 (id,tenant_id,idempotency_key,status,payload_json,audit_checksum) VALUES ($1,$1,'create','queued','{}','digest')", fixture.workspaceID)
+		dbfx.Exec(t, "INSERT INTO agentic_human_core_f02_usage_ledger (id,tenant_id,resource_id,units_consumed) VALUES ($1,$1,$1,1)", fixture.workspaceID)
 		dbfx.QueryRow(t, `
 INSERT INTO issue (workspace_id, title, creator_type, creator_id)
 VALUES ($1, 'Workspace delete tenant isolation', 'member', $2)
@@ -664,13 +668,15 @@ VALUES ($1, $2, gen_random_uuid(), 's3://workspace-delete/tenant-isolation')
 	testutil.Call(t, testHandler.DeleteWorkspace, request).Want(http.StatusNoContent)
 
 	for table, predicate := range map[string]string{
-		"workspace":                    "id",
-		"issue":                        "workspace_id",
-		"comment":                      "workspace_id",
-		"inbox_item":                   "workspace_id",
-		"runtime_profile":              "workspace_id",
-		"task_usage_hourly_dirty":      "workspace_id",
-		"channel_media_pending_object": "workspace_id",
+		"agentic_human_core_f02_usage_ledger": "tenant_id",
+		"agentic_human_core_f02_state_f02":    "tenant_id",
+		"workspace":                           "id",
+		"issue":                               "workspace_id",
+		"comment":                             "workspace_id",
+		"inbox_item":                          "workspace_id",
+		"runtime_profile":                     "workspace_id",
+		"task_usage_hourly_dirty":             "workspace_id",
+		"channel_media_pending_object":        "workspace_id",
 	} {
 		var count int
 		dbfx.QueryRow(t, `
@@ -682,6 +688,13 @@ SELECT COUNT(*) FROM `+table+` WHERE `+predicate+` = $1
 	}
 
 	var neighborMediaState string
+	for _, table := range []string{"agentic_human_core_f02_state_f02", "agentic_human_core_f02_usage_ledger"} {
+		var count int
+		dbfx.QueryRow(t, "SELECT COUNT(*) FROM "+table+" WHERE tenant_id=$1", targetWorkspaceID).Scan(&count)
+		if count != 0 {
+			t.Fatalf("deleted workspace retained %d rows in %s", count, table)
+		}
+	}
 	dbfx.QueryRow(t, `
 SELECT state
 FROM channel_media_pending_object
