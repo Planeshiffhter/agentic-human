@@ -129,6 +129,65 @@ it("uses real credentials, serializes concurrent retries and isolates pooled rea
   expect((await (await api.GET(request("GET"))).json()).items).toEqual([]);
 });
 
+it("checks CI quality on both routes and rolls back disputed receipts", async () => {
+  const primary = await import("../app/api/v2/r11/ci-quality/route");
+  const alias = await import("../app/api/v2/agentic_human/automated-contract-load-regression-ci-suite/route");
+  const ledger = "agentic_human_batch3_usage_ledger";
+  const table = "agentic_human_ci_quality_snapshots_f15";
+
+  const report = {
+  schemaVersion: 1, revision: "a".repeat(40), suiteName: "ci",
+  baselineSchema: { id: "string" }, candidateSchema: { id: "string" },
+  ci: { revision: "a".repeat(40), durationMs: 500, timedOut: false, tests: ["passed"], foreignReads: Array(10).fill(403) },
+  load: { revision: "a".repeat(40), samples: Array.from({length: 20}, () => ({ ms: 250, status: 200 })) }
+};
+  const send = (value: unknown = report, key = "release-15", workspace = a) => request("POST", value, workspace, key);
+  expect((await primary.POST(send({ ...report, invalid:true }))).status).toBe(400);
+  expect((await alias.POST(send({ ...report, revision: "d".repeat(40) }))).status).toBe(409);
+  const replies = await Promise.all([primary.POST(send()), alias.POST(send())]);
+  expect(replies.map(r => r.status).sort()).toEqual([200, 201]);
+  const result = await replies[0]!.json();
+  expect(result.record.payload.revision).toEqual(report.revision);
+  expect((await replies[1]!.json()).record.id).toBe(result.record.id);
+  expect((await owner.query("SELECT count(*)::int AS n FROM " + ledger + " WHERE tenant_id=$1 AND feature_id=$2 AND operation='POST'", [a, "R11-F15"])).rows[0].n).toBe(1);
+  expect((await (await alias.GET(request("GET", undefined, b))).json()).records).toEqual([]);
+  const stream = request("GET");
+  stream.headers.set("accept", "text/event-stream");
+  expect(await (await primary.GET(stream)).text()).toContain(result.record.id);
+  expect((await primary.PATCH(request("PATCH", { id: result.record.id, expectedVersion: 1, status: "passed" }))).status).toBe(409);
+  expect((await alias.DELETE(request("DELETE", { id: result.record.id }))).status).toBe(409);
+  expect(result.record.status).toBe("passed");
+  const foreignReads = [];
+  for (let i = 0; i < 10; i++) {
+    foreignReads.push((await primary.GET(request("GET", undefined, randomUUID()))).status);
+  }
+  expect(new Set(foreignReads)).toEqual(new Set([401]));
+  const samples = [];
+  for (let i = 0; i < 20; i++) {
+    const start = performance.now();
+    const response = await alias.GET(request("GET"));
+    expect(response.status).toBe(200);
+    samples.push({ ms: performance.now() - start, status: response.status });
+  }
+  const measured = await primary.POST(send({ ...report, load: { ...report.load, samples },
+    ci: { ...report.ci, foreignReads } }, "measured"));
+  const measuredGate = (await measured.json()).record.payload;
+  expect(measuredGate.p95Ms).toBe(samples.map(s => s.ms).sort((a,b) => a-b)[18]);
+  expect(measuredGate.gatePassed).toBe(measuredGate.p95Ms <= 250);
+  console.info("Quality gate measured p95 in ms", measuredGate.p95Ms);
+  const late = { ...report, ci: { ...report.ci, timedOut: true } };
+  expect((await alias.POST(send(late))).status).toBe(409);
+  expect((await (await primary.POST(send(late, "timeout"))).json()).record.status).toBe("timeout");
+  await owner.query("REVOKE INSERT ON " + ledger + " FROM " + role);
+  try {
+    expect((await alias.POST(send(report, "reverted-15"))).status).toBe(503);
+    expect((await owner.query("SELECT id FROM " + table + " WHERE tenant_id=$1 AND idempotency_key=$2", [a, "reverted-15"])).rows).toEqual([]);
+  } finally { await owner.query("GRANT INSERT ON " + ledger + " TO " + role); }
+  await owner.query("UPDATE member SET role='member' WHERE workspace_id=$1", [a]);
+  try { expect((await primary.POST(send())).status).toBe(403); }
+  finally { await owner.query("UPDATE member SET role='owner' WHERE workspace_id=$1", [a]); }
+});
+
 it("binds finite proofs to workspaces, rolls back failed accounting and protects the persisted verdict", async () => {
   const contract = {
     schemaVersion: 1, repoSlug: "acme/ledger", prNumber: 5, revision: "d".repeat(40),
