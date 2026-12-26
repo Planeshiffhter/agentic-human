@@ -99,7 +99,7 @@ function Panel({ workspace, endpoint }: { workspace: string; endpoint: string })
     <section aria-label="Finite verification" className="grid gap-4" aria-busy={busy}>
       <h2 className="font-semibold">Check a bounded integer contract</h2>
       <p className="text-sm">Enter the repository, PR and full commit hash. The result applies to the submitted model and ranges only.
-        Expressions use postfix notation. For example, ["x", 1, "+"] adds one to x.</p>
+        Expressions use postfix notation. For example, <code>{'["x", 1, "+"]'}</code> adds one to x.</p>
       <form className="grid gap-2" onSubmit={submit}>
         <label htmlFor="finite-contract">Contract JSON</label>
         <textarea id="finite-contract" rows={12} required disabled={busy} spellCheck={false}
