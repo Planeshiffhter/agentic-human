@@ -22,7 +22,9 @@ function reject(code: string, status: number) {
 }
 
 // Only feature-owned constants may supply table identifiers. Workspace and data always use parameters.
-export function releaseReceipts({ featureId, table, ledger, contract, event, evaluate }: Spec) {
+export function releaseReceipts({ featureId, table, ledger, contract, event, evaluate }: Spec): Record<
+  "GET" | "POST" | "PATCH" | "DELETE", (request: Request) => Promise<Response>
+> {
   if (![table, ledger].every(t => /^agentic_human_[a-z0-9_]+$/.test(t))) throw Error("Invalid R11 table");
   async function handle(req: Request) {
     const start = performance.now();

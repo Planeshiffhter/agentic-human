@@ -1,5 +1,6 @@
 "use client";
 
+import { ReleaseReport } from "./release-report";
 import { UnavailableBatch, useInstalledTabs } from "./installed-tabs";
 
 import { FiniteContract } from "./finite-contract";
@@ -45,19 +46,7 @@ const FEATURE_TABS: readonly FeatureTabConfig[] = [
     aliasEndpoint:
       "/api/v2/agentic_human/continuous-repo-specific-swe-bench-eval-harness",
     slaHint: "Weekly automated score · strict post-cutoff leakage guard",
-    defaultPayload: JSON.stringify(
-      {
-        repoSlug: "Planeshiffhter/agentic-human",
-        modelId: "qwen3-coder-30b-a3b",
-        modelCutoffDate: "2026-06-01",
-        evalCommitDate: "2026-11-15",
-        tasksTotal: 50,
-        tasksResolved: 43,
-        weeklyScheduleEnabled: true,
-      },
-      null,
-      2
-    ),
+    defaultPayload: "",
   },
   {
     id: "R11-F68",
@@ -186,6 +175,7 @@ function InstalledWorkbench({ tabs, initial }: {
   }, []);
 
   useEffect(() => {
+    if (activeTab.id === "R11-F67") return;
     setPayloadText(activeTab.defaultPayload);
     setSuccessMessage(null);
     if (activeTab.id !== "R11-F66") void loadRecords(activeTab.endpoint);
@@ -327,7 +317,8 @@ function InstalledWorkbench({ tabs, initial }: {
           </div>
         </div>
 
-        {activeTab.id === "R11-F66" ? <FiniteContract endpoint={activeTab.endpoint} /> : <>
+        {activeTab.id === "R11-F67" ? <ReleaseReport onHealth={setHealth} title="Repository evaluation" endpoint={activeTab.endpoint} instructions="Create a pinned evaluation with scripts/r11-swebench-eval.mjs. Upload the same versioned corpus for each model comparison. Review the test counts and timeouts." /> :
+        activeTab.id === "R11-F66" ? <FiniteContract endpoint={activeTab.endpoint} /> : <>
         <div className="rounded-lg border border-border bg-card p-4">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
