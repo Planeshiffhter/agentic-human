@@ -1,6 +1,10 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Batch14Workbench } from "./batch14-workbench";
+
+vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "tenant-1" }));
+vi.mock("@multica/core/platform", () => ({ getCurrentWsId: () => "tenant-1" }));
 
 describe("Batch14Workbench (R11-F66..F70)", () => {
   afterEach(() => {
@@ -9,11 +13,15 @@ describe("Batch14Workbench (R11-F66..F70)", () => {
 
   it("renders empty state, creates a record, switches tabs, and surfaces degraded errors", async () => {
     const createdRecord = {
-      id: "rec-f66-1",
+      id: "88888888-9999-4444-aaaa-111111111111",
       tenantId: "tenant-1",
       idempotencyKey: "f66-idem-1",
-      status: "completed",
-      payloadJson: { solver: "z3", invariantViolations: 0 },
+      status: "proved",
+      payloadJson: {
+        tenantId: "tenant-1", solver: "bounded-integer-v1", verdict: "proved",
+        contract: { repoSlug: "org/ledger", prNumber: 8, revision: "c".repeat(40) },
+        counterexample: null, proofArtifactSha256: "e".repeat(64), cases: 5, qualifying: 5, checks: 5,
+      },
       auditChecksum: "a".repeat(64),
       version: 1,
       createdAt: "2026-12-19T00:00:00Z",
@@ -42,18 +50,20 @@ describe("Batch14Workbench (R11-F66..F70)", () => {
       );
     });
 
-    render(<Batch14Workbench />);
+    render(<QueryClientProvider client={new QueryClient()}><Batch14Workbench /></QueryClientProvider>);
 
     expect(
-      await screen.findByText(/No records persisted yet for R11-F66/i)
+      await screen.findByText(/No verification results yet/i)
     ).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: /Create R11-F66 Record/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Check invariants/i }));
 
     await waitFor(() => {
-      expect(screen.getByText(/Saved R11-F66 record rec-f66-1/i)).toBeTruthy();
+      expect(screen.getByText(/Proved within bounds/i)).toBeTruthy();
     });
-    expect(screen.getByText(/rec-f66-1 · v1 · completed/i)).toBeTruthy();
+    expect(screen.getByText(/Proof SHA-256/)).toBeVisible();
+    expect(screen.getByText("Save receipt")).toHaveAttribute("download", createdRecord.id + ".json");
+    expect(screen.queryByText("Complete")).toBeNull();
 
     fireEvent.click(
       screen.getByRole("tab", { name: /R11-F67: Continuous SWE-Bench Eval Harness/i })
