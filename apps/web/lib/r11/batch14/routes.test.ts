@@ -170,16 +170,11 @@ describe("Batch 14 Route Handlers (R11-F66..R11-F70)", () => {
     const createdF66 = await f66.POST(
       new Request("https://app.test/api/v2/r11/formal-verification", {
         method: "POST",
-        headers: authHeaders("admin-1"),
+        headers: { ...authHeaders("admin-1"), "Idempotency-Key": "f66-k1" },
         body: JSON.stringify({
-          idempotencyKey: "f66-k1",
-          repoSlug: "org/ledger",
-          prNumber: 77,
-          solver: "z3",
-          invariantsChecked: 14,
-          invariantViolations: 0,
-          solverDurationMs: 12_500,
-          proofArtifactAttached: true,
+          schemaVersion: 1, repoSlug: "org/ledger", prNumber: 77, revision: "a".repeat(40),
+          variables: [{ name: "x", min: -5, max: 5 }],
+          invariants: [{ name: "square", left: ["x", "x", "*"], relation: ">=", right: [0] }],
         }),
       })
     );

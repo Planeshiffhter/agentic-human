@@ -52,6 +52,7 @@ export class PgBatch14Repository {
       `SELECT id, tenant_id, idempotency_key, status, payload_json, audit_checksum, version, created_at, updated_at
        FROM ${table}
        WHERE tenant_id = $1
+         ${featureId === "R11-F66" ? "AND payload_json ? 'contract'" : ""}
        ORDER BY updated_at DESC
        LIMIT $2`,
       [tenantId, safeLimit]
