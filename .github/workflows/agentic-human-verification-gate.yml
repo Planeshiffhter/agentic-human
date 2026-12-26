@@ -1,0 +1,148 @@
+name: Agentic-Human Verification Gate
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agentic-human-verification-gate-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  policy:
+    name: Agentic-Human Policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@f4a75cfd619ee5ce8d5b864b0d183aff3c69b55a # v2.13.1
+        with:
+          egress-policy: audit
+
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+        with:
+          version: 10.28.2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Install policy dependencies
+        run: pnpm --filter multica install --frozen-lockfile --ignore-scripts
+
+      - name: Run repository policy & migration checks
+        run: |
+          node scripts/check-dependency-catalog.mjs
+          node scripts/check-test-cache-inputs.mjs
+          node scripts/check-migration-numbers.mjs
+          node --test scripts/ci/verify-pr-evidence.test.mjs
+
+      - name: Verify non-draft PR evidence and diff
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          printf '%s' "$PR_BODY" > /tmp/pr-body.md
+          git diff "${BASE_SHA}...${HEAD_SHA}" > /tmp/pr-diff.patch
+          node scripts/ci/verify-pr-evidence.mjs --pr-body /tmp/pr-body.md --diff /tmp/pr-diff.patch
+
+  verification-gate:
+    name: Agentic-Human Verification Gate
+    needs: [policy]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: multica
+          POSTGRES_PASSWORD: multica
+          POSTGRES_DB: multica
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U multica -d multica"
+          --health-interval 5s --health-timeout 5s --health-retries 15
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 15
+    permissions:
+      contents: read
+    steps:
+      - name: Fail closed if Policy job did not succeed
+        if: needs.policy.result != 'success'
+        run: |
+          echo "Agentic-Human Policy job failed or was cancelled (${{ needs.policy.result }})."
+          exit 1
+
+      - name: Harden Runner
+        uses: step-security/harden-runner@f4a75cfd619ee5ce8d5b864b0d183aff3c69b55a # v2.13.1
+        with:
+          egress-policy: audit
+
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+        with:
+          version: 10.28.2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Install frozen dependencies
+        run: pnpm --filter multica --filter "@multica/web..." install --frozen-lockfile
+
+      - name: Lint and typecheck R11 production modules
+        run: |
+          pnpm --filter @multica/web exec eslint --max-warnings=0 lib/r11 features/r11-prod integration app/api/v2/r11 config/runtime-urls.ts config/runtime-urls.test.ts test/vitest.r11.config.ts
+          pnpm --filter @multica/web exec next typegen
+          pnpm --filter @multica/web exec tsc --noEmit
+          pnpm --filter @multica/web exec vitest run --reporter=json --outputFile=/tmp/r11-vitest-report.json lib/r11 features/r11-prod config/runtime-urls.test.ts proxy.test.ts
+          node scripts/ci/verify-pr-evidence.mjs --test-report /tmp/r11-vitest-report.json
+
+      - name: Set up Go for the migration runner
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+
+      - name: Check tenant isolation and usage with PostgreSQL and Redis
+        env:
+          DATABASE_URL: postgres://multica:multica@127.0.0.1:5432/multica?sslmode=disable
+          R11_REDIS_URL: redis://127.0.0.1:6379
+        run: |
+          (cd server && go run ./cmd/migrate up)
+          export R11_INTEGRATION_DATABASE_URL="$DATABASE_URL"
+          pnpm --filter @multica/web exec vitest run --config test/vitest.r11.config.ts

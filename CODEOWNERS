@@ -1,0 +1,10 @@
+# Protected Engineering Standards, CI Gates & Security Guardrails
+/.github/workflows/ @Planeshiffhter
+/.github/pull_request_template.md @Planeshiffhter
+/scripts/ci/ @Planeshiffhter
+/ci/ @Planeshiffhter
+/docs/engineering/ @Planeshiffhter
+/apps/web/lib/r11/ @Planeshiffhter
+/AGENTS.md @Planeshiffhter
+/CONTRIBUTING.md @Planeshiffhter
+/CODEOWNERS @Planeshiffhter
