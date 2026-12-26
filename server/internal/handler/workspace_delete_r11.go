@@ -1,0 +1,118 @@
+package handler
+
+import (
+	"context"
+	"github.com/jackc/pgx/v5"
+)
+
+// Only the fixed migration-owned tables may be included in this batch.
+// Keep their ownership decisions visible to the schema coverage test.
+var r11WorkspaceTables = [...]string{
+	"agentic_human_core_f01_state_f01",
+	"agentic_human_core_f02_state_f02",
+	"agentic_human_core_f02_usage_ledger",
+	"agentic_human_core_f03_state_f03",
+	"agentic_human_core_f04_state_f04",
+	"agentic_human_core_f05_state_f05",
+	"agentic_human_core_f06_state_f06",
+	"agentic_human_core_f07_state_f07",
+	"agentic_human_core_f08_state_f08",
+	"agentic_human_reliability_incidents_f09",
+	"agentic_human_ai_routing_traces_f10",
+	"agentic_human_batch2_usage_ledger",
+	"agentic_human_telemetry_slo_windows_f11",
+	"agentic_human_mcp_tool_invocations_f12",
+	"agentic_human_cloudevents_outbox_f13",
+	"agentic_human_search_sync_checkpoints_f14",
+	"agentic_human_ci_quality_snapshots_f15",
+	"agentic_human_batch3_usage_ledger",
+	"agentic_human_api_key_grants_f16",
+	"agentic_human_storage_partition_catalog_f17",
+	"agentic_human_security_audit_ledger_f18",
+	"agentic_human_onboarding_progress_f19",
+	"agentic_human_billing_entitlements_f20",
+	"agentic_human_batch4_usage_ledger",
+	"agentic_human_perf_benchmark_runs_f21",
+	"agentic_human_collab_crdt_snapshots_f22",
+	"agentic_human_report_schedules_f23",
+	"agentic_human_document_export_jobs_f24",
+	"agentic_human_experiment_assignments_f25",
+	"agentic_human_batch5_usage_ledger",
+	"agentic_human_comms_delivery_log_f26",
+	"agentic_human_enterprise_scim_sync_f27",
+	"agentic_human_graph_sync_entities_f28",
+	"agentic_human_audio_media_sessions_f29",
+	"agentic_human_ocr_extraction_jobs_f30",
+	"agentic_human_batch6_usage_ledger",
+	"agentic_human_deployment_release_meta_f31",
+	"agentic_human_installed_extensions_f32",
+	"agentic_human_i18n_override_bundles_f33",
+	"agentic_human_mobile_sync_cursors_f34",
+	"agentic_human_autonomous_agent_runs_f35",
+	"agentic_human_batch7_usage_ledger",
+	"agentic_human_regional_shard_directory_f36",
+	"agentic_human_ecosystem_federation_links_f37",
+	"agentic_human_standalone_web_profiles_f38",
+	"agentic_human_desktop_runtime_manifests_f39",
+	"agentic_human_platform_integration_waves_f40",
+	"agentic_human_batch8_usage_ledger",
+	"agentic_human_swarm_model_cascades_f41",
+	"agentic_human_speculative_patch_races_f42",
+	"agentic_human_token_budget_breakers_f43",
+	"agentic_human_firecracker_snapshot_pools_f44",
+	"agentic_human_cow_git_worktrees_f45",
+	"agentic_human_batch9_usage_ledger",
+	"agentic_human_dag_task_decomposers_f46",
+	"agentic_human_ephemeral_preview_envs_f47",
+	"agentic_human_hermetic_build_caches_f48",
+	"agentic_human_yjs_spec_canvases_f49",
+	"agentic_human_inline_diff_hunks_f50",
+	"agentic_human_batch10_usage_ledger",
+	"agentic_human_agent_terminal_panes_f51",
+	"agentic_human_midflight_steers_f52",
+	"agentic_human_war_room_sessions_f53",
+	"agentic_human_hybrid_burst_daemons_f54",
+	"agentic_human_zero_trust_secret_brokers_f55",
+	"agentic_human_batch11_usage_ledger",
+	"agentic_human_sandbox_egress_firewalls_f56",
+	"agentic_human_sovereign_k8s_runners_f57",
+	"agentic_human_ast_conflict_resolvers_f58",
+	"agentic_human_stacked_pr_queues_f59",
+	"agentic_human_cross_repo_refactors_f60",
+	"agentic_human_batch12_usage_ledger",
+	"agentic_human_pr_review_remediations_f61",
+	"agentic_human_codebase_arch_maps_f62",
+	"agentic_human_adversarial_critics_f63",
+	"agentic_human_mutation_gates_f64",
+	"agentic_human_deterministic_replays_f65",
+	"agentic_human_batch13_usage_ledger",
+	"agentic_human_formal_verifications_f66",
+	"agentic_human_swebench_evals_f67",
+	"agentic_human_git_fabrics_f68",
+	"agentic_human_ai_provenances_f69",
+	"agentic_human_rebac_path_policies_f70",
+	"agentic_human_batch14_usage_ledger",
+	"agentic_human_dep_migrations_f71",
+	"agentic_human_chat_swarm_bridges_f72",
+	"agentic_human_plane_epic_syncs_f73",
+	"agentic_human_oncall_triages_f74",
+	"agentic_human_visual_e2es_f75",
+	"agentic_human_batch15_usage_ledger",
+	"agentic_human_finops_velocity_f76",
+	"agentic_human_swarm_marketplace_f77",
+	"agentic_human_oss_bounty_swarms_f78",
+	"agentic_human_openweight_economics_f79",
+	"agentic_human_autonomous_nl_exec_f80",
+	"agentic_human_batch16_usage_ledger",
+}
+
+func deleteR11Workspace(ctx context.Context, tx pgx.Tx, workspaceID string) error {
+	if _, err := tx.Exec(ctx, "SELECT set_config('r11.workspace_id', $1, true)", workspaceID); err != nil {
+		return err
+	}
+	var batch pgx.Batch
+	for _, table := range r11WorkspaceTables {
+		batch.Queue("DELETE FROM "+pgx.Identifier{table}.Sanitize()+" WHERE tenant_id = $1", workspaceID)
+	}
+	return tx.SendBatch(ctx, &batch).Close()
+}

@@ -1,8 +1,10 @@
+import { withR11Runtime } from "../runtime";
 import { randomUUID } from "node:crypto";
 import {
   createNoStoreJsonResponse,
   createPgAuthLookup,
   enforceR11AuthGuard,
+  workspaceForFailure,
   type AuthLookupPort,
 } from "../auth-guard";
 import { getValidatedSigningSecret } from "../crypto";
@@ -11,7 +13,7 @@ import {
   BATCH4_FEATURES,
   Batch4DeleteSchema,
   Batch4PatchSchema,
-  Batch4ResilienceController,
+  type Batch4ResilienceController,
   buildBatch4CloudEvent,
   buildBatch4SseStream,
   buildFrozenSdkGrant,
@@ -31,18 +33,15 @@ export interface Batch4HandlerDeps {
   readonly repo: PgBatch4Repository;
   readonly authLookup: AuthLookupPort;
   readonly signingSecret: string;
-  readonly resilience: Batch4ResilienceController;
+  readonly resilience?: Batch4ResilienceController;
 }
 
-async function resolveDefaultDeps(
-  resilience: Batch4ResilienceController
-): Promise<Batch4HandlerDeps> {
+async function resolveDefaultDeps(): Promise<Batch4HandlerDeps> {
   const db = await getR11PgExecutor();
   return {
     repo: new PgBatch4Repository(db),
     authLookup: createPgAuthLookup(db),
     signingSecret: getValidatedSigningSecret(),
-    resilience,
   };
 }
 
@@ -202,12 +201,16 @@ export function createBatch4RouteHandlers(
   feature: Batch4FeatureKey,
   depsOverride?: Batch4HandlerDeps
 ) {
+  if (depsOverride) return makeHandlers(feature, depsOverride);
+  return withR11Runtime(feature, makeHandlers(feature));
+}
+
+function makeHandlers(feature: Batch4FeatureKey, depsOverride?: Batch4HandlerDeps) {
   const meta = BATCH4_FEATURES[feature];
-  const defaultResilience = new Batch4ResilienceController();
 
   async function getDeps(): Promise<Batch4HandlerDeps> {
     if (depsOverride) return depsOverride;
-    return resolveDefaultDeps(defaultResilience);
+    return resolveDefaultDeps();
   }
 
   async function GET(request: Request): Promise<Response> {
@@ -224,13 +227,13 @@ export function createBatch4RouteHandlers(
     if (!auth.ok) return auth.response;
 
     const { tenantId, actorId } = auth.principal;
-    if (deps.resilience.isDegraded(tenantId)) {
+    if (deps.resilience?.isDegraded(tenantId)) {
       return createNoStoreJsonResponse(
         { error: { code: "CIRCUIT_OPEN", message: `Circuit breaker open for ${meta.featureId}` } },
         503
       );
     }
-    if (!deps.resilience.consumeRateLimit(tenantId)) {
+    if (deps.resilience && !deps.resilience.consumeRateLimit(tenantId)) {
       return createNoStoreJsonResponse(
         { error: { code: "RATE_LIMITED", message: "Tenant rate limit exceeded" } },
         429
@@ -263,7 +266,7 @@ export function createBatch4RouteHandlers(
         featureId: meta.featureId,
         tenantId,
         contract: meta.contract,
-        degradedMode: deps.resilience.isDegraded(tenantId),
+        degradedMode: deps.resilience?.isDegraded(tenantId) ?? false,
         latencyMs,
         records,
       },
@@ -282,13 +285,13 @@ export function createBatch4RouteHandlers(
     if (!auth.ok) return auth.response;
 
     const { tenantId, actorId } = auth.principal;
-    if (deps.resilience.isDegraded(tenantId)) {
+    if (deps.resilience?.isDegraded(tenantId)) {
       return createNoStoreJsonResponse(
         { error: { code: "CIRCUIT_OPEN", message: `Circuit breaker open for ${meta.featureId}` } },
         503
       );
     }
-    if (!deps.resilience.consumeRateLimit(tenantId)) {
+    if (deps.resilience && !deps.resilience.consumeRateLimit(tenantId)) {
       return createNoStoreJsonResponse(
         { error: { code: "RATE_LIMITED", message: "Tenant rate limit exceeded" } },
         429
@@ -314,7 +317,7 @@ export function createBatch4RouteHandlers(
     }
 
     const idempotencyKey = request.headers.get("idempotency-key")?.trim() || `auto-${randomUUID()}`;
-    const isDegraded = deps.resilience.isDegraded(tenantId);
+    const isDegraded = deps.resilience?.isDegraded(tenantId) ?? false;
 
     const { record, replayed } = await deps.repo.create(feature, {
       tenantId,
@@ -368,13 +371,13 @@ export function createBatch4RouteHandlers(
     if (!auth.ok) return auth.response;
 
     const { tenantId, actorId } = auth.principal;
-    if (deps.resilience.isDegraded(tenantId)) {
+    if (deps.resilience?.isDegraded(tenantId)) {
       return createNoStoreJsonResponse(
         { error: { code: "CIRCUIT_OPEN", message: `Circuit breaker open for ${meta.featureId}` } },
         503
       );
     }
-    if (!deps.resilience.consumeRateLimit(tenantId)) {
+    if (deps.resilience && !deps.resilience.consumeRateLimit(tenantId)) {
       return createNoStoreJsonResponse(
         { error: { code: "RATE_LIMITED", message: "Tenant rate limit exceeded" } },
         429
@@ -466,13 +469,13 @@ export function createBatch4RouteHandlers(
     if (!auth.ok) return auth.response;
 
     const { tenantId, actorId } = auth.principal;
-    if (deps.resilience.isDegraded(tenantId)) {
+    if (deps.resilience?.isDegraded(tenantId)) {
       return createNoStoreJsonResponse(
         { error: { code: "CIRCUIT_OPEN", message: `Circuit breaker open for ${meta.featureId}` } },
         503
       );
     }
-    if (!deps.resilience.consumeRateLimit(tenantId)) {
+    if (deps.resilience && !deps.resilience.consumeRateLimit(tenantId)) {
       return createNoStoreJsonResponse(
         { error: { code: "RATE_LIMITED", message: "Tenant rate limit exceeded" } },
         429
@@ -541,12 +544,8 @@ export function createBatch4RouteHandlers(
         return await handler(request);
       } catch (err) {
         const deps = await getDeps();
-        const url = new URL(request.url);
-        const tenantKey =
-          url.searchParams.get("tenantId") ??
-          request.headers.get("x-tenant-id") ??
-          "global";
-        deps.resilience.recordFailure(tenantKey);
+        const tenantKey = workspaceForFailure(request);
+        if (tenantKey) deps.resilience?.recordFailure(tenantKey);
         return createNoStoreJsonResponse(
           {
             error: {

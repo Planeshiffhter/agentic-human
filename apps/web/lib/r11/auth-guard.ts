@@ -1,3 +1,7 @@
+import { z } from "zod";
+import { resolveRemoteApiUrl } from "../../config/runtime-urls";
+import { admitRequest } from "./admission";
+import { bindWorkspace, requestScope } from "./db";
 import {
   constantTimeEqualHex,
   getValidatedSigningSecret,
@@ -53,12 +57,14 @@ export type AuthGuardResult =
   | { readonly ok: true; readonly principal: AuthenticatedPrincipal }
   | {
       readonly ok: false;
-      readonly status: 401 | 403;
+      readonly status: 401 | 403 | 429 | 503;
       readonly code:
         | "UNAUTHENTICATED"
         | "TENANT_MISMATCH"
         | "TENANT_HEADER_MISMATCH"
-        | "FORBIDDEN_ROLE";
+        | "FORBIDDEN_ROLE"
+        | "RATE_LIMITED"
+        | "CIRCUIT_OPEN";
       readonly message: string;
       readonly response: Response;
     };
@@ -123,12 +129,11 @@ export function createPgAuthLookup(db: PgExecutor): AuthLookupPort {
            INNER JOIN member m ON m.user_id = pat.user_id
           WHERE pat.token_hash = $1
             AND ($2::uuid IS NULL OR m.workspace_id = $2::uuid)
-          ORDER BY m.created_at ASC
-          LIMIT 1`,
+          LIMIT 2`,
         [lookupHash, preferredTenantId ?? null]
       );
       const row = result.rows[0];
-      if (!row) return null;
+      if (!row || result.rows.length !== 1) return null;
       const isExpired =
         row.expires_at !== null &&
         row.expires_at !== undefined &&
@@ -215,6 +220,12 @@ function hasRequiredRole(roles: readonly R11Role[], required: R11Role): boolean 
   return roles.some((role) => ROLE_WEIGHT[role] >= needed);
 }
 
+// Associate backend errors only with authenticated requests.
+const authenticatedWorkspace = new WeakMap<Request, string>();
+export function workspaceForFailure(request: Request) {
+  return authenticatedWorkspace.get(request);
+}
+
 export async function enforceR11AuthGuard(
   request: Request,
   options: AuthGuardOptions
@@ -225,7 +236,12 @@ export async function enforceR11AuthGuard(
     "multica_session"
   );
   const declaredTenantHeader = request.headers.get("x-workspace-scope")?.trim();
-  const preferredTenantId = options.targetTenantId ?? declaredTenantHeader ?? undefined;
+  const workspace = request.headers.get("x-workspace-id")?.trim();
+  const preferredTenantId = options.targetTenantId ?? workspace ?? declaredTenantHeader;
+  const scope = requestScope.getStore();
+  if (scope && preferredTenantId !== undefined && !z.uuid().safeParse(preferredTenantId).success) {
+    return authFailure(403, "TENANT_MISMATCH", "Invalid workspace");
+  }
 
   let principal: AuthenticatedPrincipal | null = null;
 
@@ -260,10 +276,10 @@ export async function enforceR11AuthGuard(
       return authFailure(401, "UNAUTHENTICATED", "Corrupt session payload");
     }
     if (
-      typeof decoded.tenantId !== "string" ||
+      !decoded || typeof decoded.tenantId !== "string" ||
       typeof decoded.actorId !== "string" ||
       typeof decoded.exp !== "number" ||
-      decoded.exp < Date.now()
+      !Number.isFinite(decoded.exp) || decoded.exp <= Date.now()
     ) {
       return authFailure(401, "UNAUTHENTICATED", "Expired or invalid session");
     }
@@ -280,6 +296,24 @@ export async function enforceR11AuthGuard(
       roles: membership.roles,
       authMethod: "session_cookie",
     };
+  } else {
+    const session = parseCookieHeader(request.headers.get("cookie"), "multica_auth");
+    if (session && workspace) {
+      const base = resolveRemoteApiUrl(process.env);
+      if (!base) throw new Error("Multica API origin is not configured");
+      const response = await fetch(base + "/api/me", {
+        headers: { cookie: "multica_auth=" + session },
+        redirect: "error", cache: "no-store", signal: AbortSignal.timeout(3000),
+      });
+      if (response.status === 401 || response.status === 403) {
+        return authFailure(401, "UNAUTHENTICATED", "Session rejected");
+      }
+      if (!response.ok) throw new Error("Multica session verification unavailable");
+      const { id } = z.object({ id: z.uuid() }).parse(await response.json());
+      const membership = await options.lookup.findWorkspaceMembership(workspace, id);
+      if (!membership?.active) return authFailure(403, "TENANT_MISMATCH", "Membership required");
+      principal = { actorId: id, tenantId: workspace, roles: membership.roles, authMethod: "session_cookie" };
+    }
   }
 
   if (!principal) {
@@ -290,7 +324,8 @@ export async function enforceR11AuthGuard(
     );
   }
 
-  if (declaredTenantHeader && declaredTenantHeader !== principal.tenantId) {
+  if ((workspace && workspace !== principal.tenantId) ||
+      (declaredTenantHeader && declaredTenantHeader !== principal.tenantId)) {
     return authFailure(
       403,
       "TENANT_HEADER_MISMATCH",
@@ -314,5 +349,19 @@ export async function enforceR11AuthGuard(
     );
   }
 
+  if (scope) {
+    const key = "r11:{" + principal.tenantId + ":" + scope.feature + "}";
+    const status = await admitRequest(key);
+    if (status !== 200) {
+      const code = status === 429 ? "RATE_LIMITED" : "CIRCUIT_OPEN";
+      return { ok: false, status, code, message: code,
+        response: createNoStoreJsonResponse({ error: { code } }, status, { "retry-after": status === 429 ? "1" : "30" }) };
+    }
+    scope.admissionKey = key;
+    if (!await bindWorkspace(scope, principal.tenantId, principal.actorId, principal.roles)) {
+      return authFailure(403, "TENANT_MISMATCH", "Workspace membership changed");
+    }
+  }
+  authenticatedWorkspace.set(request, principal.tenantId);
   return { ok: true, principal };
 }

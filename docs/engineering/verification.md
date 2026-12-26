@@ -37,3 +37,7 @@ No feature may be marked complete until all 4 vertical layers are implemented, w
 ## Master Tracker Safety Rule
 - NEVER write `Closes #1`, `Fixes #1`, `Resolves #1`, `Closes #2`, `Fixes #2`, or `Resolves #2` in commits or PR descriptions.
 - ALWAYS reference multi-feature trackers with `Part of #<tracker> (<FEATURE_IDs>)`.
+
+## R11 live verification
+
+Run the [PostgreSQL and Redis suite](r11-runtime.md#reproduce-the-live-checks) alongside the default web tests. Use the [deployment and rollback procedure](r11-runtime.md#deployment-and-rollback) for the shared service and feature routes.

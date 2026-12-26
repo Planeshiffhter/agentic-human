@@ -360,3 +360,10 @@ describe("dev-only fallbacks", () => {
     expect(resolveDevDocsUrl({})).toBe("http://localhost:4000");
   });
 });
+
+it("preserves both local R11 route namespaces without intercepting other APIs", () => {
+  const env = { REMOTE_API_URL: "https://api.example.org" };
+  expect(runtimeRewriteDestination("/api/v2/r11/health", env)).toBeUndefined();
+  expect(runtimeRewriteDestination("/api/v2/agentic_human/voice", env)).toBeUndefined();
+  expect(runtimeRewriteDestination("/api/v2/r110/test", env)).toBe("https://api.example.org/api/v2/r110/test");
+});
