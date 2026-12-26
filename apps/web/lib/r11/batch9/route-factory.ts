@@ -1,3 +1,4 @@
+import { withR11Runtime } from "../runtime";
 import { randomUUID } from "node:crypto";
 import {
   createNoStoreJsonResponse,
@@ -13,7 +14,7 @@ import {
   BATCH9_FEATURES,
   Batch9DeleteSchema,
   Batch9PatchSchema,
-  Batch9ResilienceController,
+  type Batch9ResilienceController,
   buildBatch9CloudEvent,
   buildBatch9SseStream,
   evaluateTokenBudgetBreaker,
@@ -31,18 +32,15 @@ export interface Batch9HandlerDeps {
   readonly repo: PgBatch9Repository;
   readonly authLookup: AuthLookupPort;
   readonly signingSecret: string;
-  readonly resilience: Batch9ResilienceController;
+  readonly resilience?: Batch9ResilienceController;
 }
 
-async function resolveDefaultDeps(
-  resilience: Batch9ResilienceController
-): Promise<Batch9HandlerDeps> {
+async function resolveDefaultDeps(): Promise<Batch9HandlerDeps> {
   const db = await getR11PgExecutor();
   return {
     repo: new PgBatch9Repository(db),
     authLookup: createPgAuthLookup(db),
     signingSecret: getValidatedSigningSecret(),
-    resilience,
   };
 }
 
@@ -193,12 +191,16 @@ export function createBatch9RouteHandlers(
   feature: Batch9FeatureKey,
   injectedDeps?: Batch9HandlerDeps
 ) {
-  const sharedResilience = injectedDeps?.resilience ?? new Batch9ResilienceController();
+  if (injectedDeps) return makeHandlers(feature, injectedDeps);
+  return withR11Runtime(feature, makeHandlers(feature));
+}
+
+function makeHandlers(feature: Batch9FeatureKey, injectedDeps?: Batch9HandlerDeps) {
   const spec = BATCH9_FEATURES[feature];
 
   async function getDeps(): Promise<Batch9HandlerDeps> {
     if (injectedDeps) return injectedDeps;
-    return resolveDefaultDeps(sharedResilience);
+    return resolveDefaultDeps();
   }
 
   async function authenticate(
@@ -224,15 +226,15 @@ export function createBatch9RouteHandlers(
       return auth.response;
     }
 
-    const rate = deps.resilience.consumeRateLimit(auth.principal.tenantId);
-    if (!rate.allowed) {
+    const rate = deps.resilience?.consumeRateLimit(auth.principal.tenantId);
+    if (rate && !rate.allowed) {
       return createNoStoreJsonResponse(
         { error: "RATE_LIMITED", message: "Per-tenant rate limit exceeded." },
         429
       );
     }
 
-    if (deps.resilience.isCircuitOpen(auth.principal.tenantId)) {
+    if (deps.resilience?.isCircuitOpen(auth.principal.tenantId)) {
       return createNoStoreJsonResponse(
         { error: "CIRCUIT_OPEN", message: "Tenant circuit breaker is open." },
         503
@@ -241,7 +243,7 @@ export function createBatch9RouteHandlers(
 
     try {
       const records = await deps.repo.listByTenant(feature, auth.principal.tenantId);
-      deps.resilience.recordSuccess(auth.principal.tenantId);
+      deps.resilience?.recordSuccess(auth.principal.tenantId);
       const latencyMs = measureLatencyMs(startMs);
       const accept = request.headers.get("accept") ?? "";
       if (accept.includes("text/event-stream")) {
@@ -270,7 +272,7 @@ export function createBatch9RouteHandlers(
         200
       );
     } catch {
-      deps.resilience.recordFailure(auth.principal.tenantId);
+      deps.resilience?.recordFailure(auth.principal.tenantId);
       return createNoStoreJsonResponse(
         { error: "STORAGE_FAILURE", message: "Failed to query tenant records." },
         503
@@ -285,15 +287,15 @@ export function createBatch9RouteHandlers(
       return auth.response;
     }
 
-    const rate = deps.resilience.consumeRateLimit(auth.principal.tenantId);
-    if (!rate.allowed) {
+    const rate = deps.resilience?.consumeRateLimit(auth.principal.tenantId);
+    if (rate && !rate.allowed) {
       return createNoStoreJsonResponse(
         { error: "RATE_LIMITED", message: "Per-tenant rate limit exceeded." },
         429
       );
     }
 
-    if (deps.resilience.isCircuitOpen(auth.principal.tenantId)) {
+    if (deps.resilience?.isCircuitOpen(auth.principal.tenantId)) {
       return createNoStoreJsonResponse(
         { error: "CIRCUIT_OPEN", message: "Tenant circuit breaker is open." },
         503
@@ -333,7 +335,7 @@ export function createBatch9RouteHandlers(
         status: computed.status,
         payload: computed.payload,
       });
-      deps.resilience.recordSuccess(auth.principal.tenantId);
+      deps.resilience?.recordSuccess(auth.principal.tenantId);
       const latencyMs = measureLatencyMs(startMs);
 
       await deps.repo.recordUsageLedger({
@@ -367,7 +369,7 @@ export function createBatch9RouteHandlers(
         replayed ? 200 : 201
       );
     } catch {
-      deps.resilience.recordFailure(auth.principal.tenantId);
+      deps.resilience?.recordFailure(auth.principal.tenantId);
       return createNoStoreJsonResponse(
         { error: "STORAGE_FAILURE", message: "Failed to persist record." },
         503
@@ -382,15 +384,15 @@ export function createBatch9RouteHandlers(
       return auth.response;
     }
 
-    const rate = deps.resilience.consumeRateLimit(auth.principal.tenantId);
-    if (!rate.allowed) {
+    const rate = deps.resilience?.consumeRateLimit(auth.principal.tenantId);
+    if (rate && !rate.allowed) {
       return createNoStoreJsonResponse(
         { error: "RATE_LIMITED", message: "Per-tenant rate limit exceeded." },
         429
       );
     }
 
-    if (deps.resilience.isCircuitOpen(auth.principal.tenantId)) {
+    if (deps.resilience?.isCircuitOpen(auth.principal.tenantId)) {
       return createNoStoreJsonResponse(
         { error: "CIRCUIT_OPEN", message: "Tenant circuit breaker is open." },
         503
@@ -444,7 +446,7 @@ export function createBatch9RouteHandlers(
         );
       }
 
-      deps.resilience.recordSuccess(auth.principal.tenantId);
+      deps.resilience?.recordSuccess(auth.principal.tenantId);
       const latencyMs = measureLatencyMs(startMs);
 
       await deps.repo.recordUsageLedger({
@@ -481,7 +483,7 @@ export function createBatch9RouteHandlers(
         200
       );
     } catch {
-      deps.resilience.recordFailure(auth.principal.tenantId);
+      deps.resilience?.recordFailure(auth.principal.tenantId);
       return createNoStoreJsonResponse(
         { error: "STORAGE_FAILURE", message: "Failed to update record." },
         503
@@ -496,15 +498,15 @@ export function createBatch9RouteHandlers(
       return auth.response;
     }
 
-    const rate = deps.resilience.consumeRateLimit(auth.principal.tenantId);
-    if (!rate.allowed) {
+    const rate = deps.resilience?.consumeRateLimit(auth.principal.tenantId);
+    if (rate && !rate.allowed) {
       return createNoStoreJsonResponse(
         { error: "RATE_LIMITED", message: "Per-tenant rate limit exceeded." },
         429
       );
     }
 
-    if (deps.resilience.isCircuitOpen(auth.principal.tenantId)) {
+    if (deps.resilience?.isCircuitOpen(auth.principal.tenantId)) {
       return createNoStoreJsonResponse(
         { error: "CIRCUIT_OPEN", message: "Tenant circuit breaker is open." },
         503
@@ -566,7 +568,7 @@ export function createBatch9RouteHandlers(
         200
       );
     } catch {
-      deps.resilience.recordFailure(auth.principal.tenantId);
+      deps.resilience?.recordFailure(auth.principal.tenantId);
       return createNoStoreJsonResponse(
         { error: "STORAGE_FAILURE", message: "Failed to delete record." },
         503

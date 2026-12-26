@@ -1,3 +1,4 @@
+import { withR11Runtime } from "../runtime";
 import { performance } from "node:perf_hooks";
 import {
   createPgAuthLookup,
@@ -10,7 +11,7 @@ import { getR11PgExecutor } from "../db";
 import {
   BATCH13_FEATURE_META,
   Batch13PatchSchema,
-  Batch13ResilienceController,
+  type Batch13ResilienceController,
   buildBatch13CloudEvent,
   evaluateAdversarialCritic,
   evaluateCodebaseArchMap,
@@ -34,7 +35,6 @@ export interface Batch13RouteDeps {
   readonly resilience?: Batch13ResilienceController;
 }
 
-const defaultResilience = new Batch13ResilienceController();
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -51,7 +51,6 @@ async function getDefaultDeps(): Promise<Batch13RouteDeps> {
   return {
     repo: new PgBatch13Repository(db),
     authLookup: createPgAuthLookup(db),
-    resilience: defaultResilience,
   };
 }
 
@@ -298,6 +297,11 @@ export function createBatch13RouteHandlers(
   featureId: Batch13FeatureId,
   injectedDeps?: Batch13RouteDeps
 ) {
+  if (injectedDeps) return makeHandlers(featureId, injectedDeps);
+  return withR11Runtime(featureId, makeHandlers(featureId));
+}
+
+function makeHandlers(featureId: Batch13FeatureId, injectedDeps?: Batch13RouteDeps) {
   const meta = BATCH13_FEATURE_META[featureId];
   const resolveDeps = async (): Promise<Batch13RouteDeps> =>
     injectedDeps ?? getDefaultDeps();
@@ -309,7 +313,7 @@ export function createBatch13RouteHandlers(
     | {
         readonly ok: true;
         readonly deps: Batch13RouteDeps;
-        readonly resilience: Batch13ResilienceController;
+        readonly resilience: Batch13ResilienceController | undefined;
         readonly resilienceKey: string;
         readonly tenantId: string;
         readonly actorId: string;
@@ -320,7 +324,7 @@ export function createBatch13RouteHandlers(
     const url = new URL(request.url);
     const targetTenantId =
       url.searchParams.get("tenantId") ??
-      request.headers.get("x-tenant-id") ??
+      request.headers.get("x-workspace-id") ??
       undefined;
 
     const auth = await enforceR11AuthGuard(request, {
@@ -333,10 +337,10 @@ export function createBatch13RouteHandlers(
       return { ok: false, response: auth.response };
     }
 
-    const resilience = deps.resilience ?? defaultResilience;
+    const resilience = deps.resilience;
     const resilienceKey = `${auth.principal.tenantId}:${featureId}`;
 
-    if (resilience.isCircuitOpen(resilienceKey)) {
+    if (resilience?.isCircuitOpen(resilienceKey)) {
       return {
         ok: false,
         response: jsonResponse(
@@ -351,7 +355,7 @@ export function createBatch13RouteHandlers(
       };
     }
 
-    if (!resilience.consumeRateLimit(resilienceKey)) {
+    if (resilience && !resilience.consumeRateLimit(resilienceKey)) {
       return {
         ok: false,
         response: jsonResponse(
@@ -388,7 +392,7 @@ export function createBatch13RouteHandlers(
         const limit = Number(url.searchParams.get("limit") ?? "50");
         const records = await deps.repo.listByTenant(featureId, tenantId, limit);
         const latencyMs = Number((performance.now() - start).toFixed(3));
-        resilience.recordSuccess(resilienceKey);
+        resilience?.recordSuccess(resilienceKey);
 
         await deps.repo.recordUsageLedger({
           tenantId,
@@ -444,7 +448,7 @@ export function createBatch13RouteHandlers(
           records,
         });
       } catch (err) {
-        resilience.recordFailure(resilienceKey);
+        resilience?.recordFailure(resilienceKey);
         return jsonResponse(
           {
             error: {
@@ -487,28 +491,29 @@ export function createBatch13RouteHandlers(
         );
       }
 
+      const idempotencyKey = request.headers.get("idempotency-key")?.trim() || evaluated.idempotencyKey;
       try {
         const auditChecksum = canonicalChecksum({
           featureId,
           tenantId,
-          idempotencyKey: evaluated.idempotencyKey,
+          idempotencyKey,
           payloadJson: evaluated.payloadJson,
         });
         const { record, replayed } = await deps.repo.createIdempotent(featureId, {
           tenantId,
-          idempotencyKey: evaluated.idempotencyKey,
+          idempotencyKey,
           status: evaluated.status,
           payloadJson: evaluated.payloadJson,
           auditChecksum,
         });
         const latencyMs = Number((performance.now() - start).toFixed(3));
-        resilience.recordSuccess(resilienceKey);
+        resilience?.recordSuccess(resilienceKey);
 
         await deps.repo.recordUsageLedger({
           tenantId,
           featureId,
           operation: "create",
-          units: 1,
+          units: replayed ? 0 : 1,
           latencyMs,
           actorId,
           metadata: { recordId: record.id, replayed, ...evaluated.slaSummary },
@@ -534,7 +539,7 @@ export function createBatch13RouteHandlers(
           replayed ? 200 : 201
         );
       } catch (err) {
-        resilience.recordFailure(resilienceKey);
+        resilience?.recordFailure(resilienceKey);
         return jsonResponse(
           {
             error: {
@@ -634,7 +639,7 @@ export function createBatch13RouteHandlers(
         }
 
         const latencyMs = Number((performance.now() - start).toFixed(3));
-        resilience.recordSuccess(resilienceKey);
+        resilience?.recordSuccess(resilienceKey);
 
         await deps.repo.recordUsageLedger({
           tenantId,
@@ -656,7 +661,7 @@ export function createBatch13RouteHandlers(
           record: updated.record,
         });
       } catch (err) {
-        resilience.recordFailure(resilienceKey);
+        resilience?.recordFailure(resilienceKey);
         return jsonResponse(
           {
             error: {
@@ -699,7 +704,7 @@ export function createBatch13RouteHandlers(
           );
         }
         const latencyMs = Number((performance.now() - start).toFixed(3));
-        resilience.recordSuccess(resilienceKey);
+        resilience?.recordSuccess(resilienceKey);
 
         await deps.repo.recordUsageLedger({
           tenantId,
@@ -719,7 +724,7 @@ export function createBatch13RouteHandlers(
           latencyMs,
         });
       } catch (err) {
-        resilience.recordFailure(resilienceKey);
+        resilience?.recordFailure(resilienceKey);
         return jsonResponse(
           {
             error: {

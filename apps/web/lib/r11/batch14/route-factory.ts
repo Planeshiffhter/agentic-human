@@ -1,3 +1,4 @@
+import { withR11Runtime } from "../runtime";
 import { performance } from "node:perf_hooks";
 import {
   createPgAuthLookup,
@@ -10,7 +11,7 @@ import { getR11PgExecutor } from "../db";
 import {
   BATCH14_FEATURE_META,
   Batch14PatchSchema,
-  Batch14ResilienceController,
+  type Batch14ResilienceController,
   buildBatch14CloudEvent,
   evaluateAiProvenance,
   evaluateFormalVerification,
@@ -34,7 +35,6 @@ export interface Batch14RouteDeps {
   readonly resilience?: Batch14ResilienceController;
 }
 
-const defaultResilience = new Batch14ResilienceController();
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -51,7 +51,6 @@ async function getDefaultDeps(): Promise<Batch14RouteDeps> {
   return {
     repo: new PgBatch14Repository(db),
     authLookup: createPgAuthLookup(db),
-    resilience: defaultResilience,
   };
 }
 
@@ -59,12 +58,13 @@ function resolveSigningSecret(deps: Batch14RouteDeps): string {
   return deps.signingSecret ?? getValidatedSigningSecret();
 }
 
-function evaluateFeatureCreate(
+async function evaluateFeatureCreate(
   featureId: Batch14FeatureId,
   rawBody: unknown,
   tenantId: string,
-  signingSecret: string
-):
+  signingSecret: string,
+  signal: AbortSignal
+): Promise<
   | {
       readonly ok: true;
       readonly idempotencyKey: string;
@@ -77,7 +77,7 @@ function evaluateFeatureCreate(
       readonly status: 400;
       readonly code: string;
       readonly message: string;
-    } {
+    }> {
   try {
     switch (featureId) {
       case "R11-F66": {
@@ -90,28 +90,13 @@ function evaluateFeatureCreate(
             message: parsed.error.issues[0]?.message ?? "Invalid R11-F66 payload",
           };
         }
-        const evalResult = evaluateFormalVerification(parsed.data, tenantId);
+        const result = await evaluateFormalVerification(parsed.data, tenantId, signal);
         return {
           ok: true,
-          idempotencyKey:
-            parsed.data.idempotencyKey ??
-            `f66-pr${parsed.data.prNumber}-${evalResult.proofArtifactSha256.slice(0, 12)}`,
-          status: evalResult.slaCompliant ? "completed" : "active",
-          payloadJson: {
-            repoSlug: parsed.data.repoSlug,
-            prNumber: parsed.data.prNumber,
-            solver: parsed.data.solver,
-            invariantsChecked: parsed.data.invariantsChecked,
-            invariantViolations: parsed.data.invariantViolations,
-            solverDurationMs: parsed.data.solverDurationMs,
-            proofArtifactAttached: parsed.data.proofArtifactAttached,
-            ...evalResult,
-          },
-          slaSummary: {
-            invariantViolations: parsed.data.invariantViolations,
-            solverTimedOut: evalResult.solverTimedOut,
-            slaCompliant: evalResult.slaCompliant,
-          },
+          idempotencyKey: canonicalChecksum(parsed.data),
+          status: result.verdict,
+          payloadJson: result,
+          slaSummary: { verdict: result.verdict, cases: result.cases, proofArtifactSha256: result.proofArtifactSha256 },
         };
       }
       case "R11-F67": {
@@ -288,7 +273,13 @@ export function createBatch14RouteHandlers(
   featureId: Batch14FeatureId,
   injectedDeps?: Batch14RouteDeps
 ) {
+  if (injectedDeps) return makeHandlers(featureId, injectedDeps);
+  return withR11Runtime(featureId, makeHandlers(featureId));
+}
+
+function makeHandlers(featureId: Batch14FeatureId, injectedDeps?: Batch14RouteDeps) {
   const meta = BATCH14_FEATURE_META[featureId];
+  const immutable = featureId === "R11-F66";
   const resolveDeps = async (): Promise<Batch14RouteDeps> =>
     injectedDeps ?? getDefaultDeps();
 
@@ -299,7 +290,7 @@ export function createBatch14RouteHandlers(
     | {
         readonly ok: true;
         readonly deps: Batch14RouteDeps;
-        readonly resilience: Batch14ResilienceController;
+        readonly resilience: Batch14ResilienceController | undefined;
         readonly resilienceKey: string;
         readonly tenantId: string;
         readonly actorId: string;
@@ -310,7 +301,7 @@ export function createBatch14RouteHandlers(
     const url = new URL(request.url);
     const targetTenantId =
       url.searchParams.get("tenantId") ??
-      request.headers.get("x-tenant-id") ??
+      request.headers.get("x-workspace-id") ??
       undefined;
 
     const auth = await enforceR11AuthGuard(request, {
@@ -323,10 +314,10 @@ export function createBatch14RouteHandlers(
       return { ok: false, response: auth.response };
     }
 
-    const resilience = deps.resilience ?? defaultResilience;
+    const resilience = deps.resilience;
     const resilienceKey = `${auth.principal.tenantId}:${featureId}`;
 
-    if (resilience.isCircuitOpen(resilienceKey)) {
+    if (resilience?.isCircuitOpen(resilienceKey)) {
       return {
         ok: false,
         response: jsonResponse(
@@ -341,7 +332,7 @@ export function createBatch14RouteHandlers(
       };
     }
 
-    if (!resilience.consumeRateLimit(resilienceKey)) {
+    if (resilience && !resilience.consumeRateLimit(resilienceKey)) {
       return {
         ok: false,
         response: jsonResponse(
@@ -369,22 +360,26 @@ export function createBatch14RouteHandlers(
   return {
     async GET(request: Request): Promise<Response> {
       const start = performance.now();
-      const gate = await runGuardAndResilience(request, "viewer");
+      const gate = await runGuardAndResilience(request, immutable ? "member" : "viewer");
       if (!gate.ok) return gate.response;
 
       const { deps, resilience, resilienceKey, tenantId, actorId } = gate;
       try {
         const url = new URL(request.url);
         const limit = Number(url.searchParams.get("limit") ?? "50");
+        if (!Number.isInteger(limit) || limit < 1 || limit > 200) return jsonResponse({ error: "INVALID_LIMIT" }, 400);
         const records = await deps.repo.listByTenant(featureId, tenantId, limit);
+        if (immutable && records.some(record => record.auditChecksum !== canonicalChecksum({
+          featureId, tenantId, idempotencyKey: record.idempotencyKey, payloadJson: record.payloadJson,
+        }) || record.status !== record.payloadJson.verdict)) return jsonResponse({ error: "CORRUPT_RECEIPT" }, 409);
         const latencyMs = Number((performance.now() - start).toFixed(3));
-        resilience.recordSuccess(resilienceKey);
+        resilience?.recordSuccess(resilienceKey);
 
         await deps.repo.recordUsageLedger({
           tenantId,
           featureId,
           operation: "list",
-          units: 1,
+          units: immutable ? 0 : 1,
           latencyMs,
           actorId,
           metadata: { count: records.length },
@@ -434,7 +429,7 @@ export function createBatch14RouteHandlers(
           records,
         });
       } catch (err) {
-        resilience.recordFailure(resilienceKey);
+        resilience?.recordFailure(resilienceKey);
         return jsonResponse(
           {
             error: {
@@ -455,7 +450,32 @@ export function createBatch14RouteHandlers(
       const { deps, resilience, resilienceKey, tenantId, actorId } = gate;
       let rawBody: unknown;
       try {
-        rawBody = await request.json();
+        if (immutable) {
+          if (!request.headers.get("idempotency-key")?.trim()) return jsonResponse({ error: "MISSING_KEY" }, 400);
+          const reader = request.body?.getReader();
+          if (!reader) return jsonResponse({ error: "EMPTY_CONTRACT" }, 400);
+          const chunks: Uint8Array[] = [];
+          let size = 0;
+          const timer = setTimeout(() => { void reader.cancel().catch(() => undefined); }, 3000);
+          const deadline = performance.now() + 3000;
+          try {
+            for (;;) {
+              const part = await reader.read();
+              if (performance.now() >= deadline) return jsonResponse({ error: "UPLOAD_TIMEOUT" }, 408);
+              if (part.done) break;
+              size += part.value.length;
+              if (size > 32768) {
+                void reader.cancel().catch(() => undefined);
+                return jsonResponse({ error: "CONTRACT_TOO_LARGE" }, 413);
+              }
+              chunks.push(part.value);
+            }
+            rawBody = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+          } finally {
+            clearTimeout(timer);
+            reader.releaseLock();
+          }
+        } else rawBody = await request.json();
       } catch {
         return jsonResponse(
           {
@@ -469,7 +489,7 @@ export function createBatch14RouteHandlers(
       }
 
       const secret = resolveSigningSecret(deps);
-      const evaluated = evaluateFeatureCreate(featureId, rawBody, tenantId, secret);
+      const evaluated = await evaluateFeatureCreate(featureId, rawBody, tenantId, secret, request.signal);
       if (!evaluated.ok) {
         return jsonResponse(
           { error: { code: evaluated.code, message: evaluated.message } },
@@ -477,31 +497,41 @@ export function createBatch14RouteHandlers(
         );
       }
 
+      const idempotencyKey = request.headers.get("idempotency-key")?.trim() || evaluated.idempotencyKey;
       try {
         const auditChecksum = canonicalChecksum({
           featureId,
           tenantId,
-          idempotencyKey: evaluated.idempotencyKey,
+          idempotencyKey,
           payloadJson: evaluated.payloadJson,
         });
         const { record, replayed } = await deps.repo.createIdempotent(featureId, {
           tenantId,
-          idempotencyKey: evaluated.idempotencyKey,
+          idempotencyKey,
           status: evaluated.status,
           payloadJson: evaluated.payloadJson,
           auditChecksum,
         });
+        if (immutable && replayed && (record.status !== record.payloadJson.verdict ||
+            canonicalChecksum(record.payloadJson.contract ?? null) !== canonicalChecksum(evaluated.payloadJson.contract) ||
+            record.auditChecksum !== canonicalChecksum({ featureId, tenantId, idempotencyKey, payloadJson: record.payloadJson }))) {
+          return jsonResponse({ error: "IDEMPOTENCY_CONFLICT" }, 409);
+        }
+        const summary = immutable ? {
+          verdict: record.status, cases: record.payloadJson.cases,
+          proofArtifactSha256: record.payloadJson.proofArtifactSha256,
+        } : evaluated.slaSummary;
         const latencyMs = Number((performance.now() - start).toFixed(3));
-        resilience.recordSuccess(resilienceKey);
+        resilience?.recordSuccess(resilienceKey);
 
         await deps.repo.recordUsageLedger({
           tenantId,
           featureId,
           operation: "create",
-          units: 1,
+          units: replayed ? 0 : 1,
           latencyMs,
           actorId,
-          metadata: { recordId: record.id, replayed, ...evaluated.slaSummary },
+          metadata: { recordId: record.id, replayed, ...summary },
         });
 
         const cloudEvent = buildBatch14CloudEvent({
@@ -509,7 +539,7 @@ export function createBatch14RouteHandlers(
           tenantId,
           action: replayed ? "replayed" : "created",
           recordId: record.id,
-          data: evaluated.slaSummary,
+          data: summary,
         });
 
         return jsonResponse(
@@ -524,7 +554,7 @@ export function createBatch14RouteHandlers(
           replayed ? 200 : 201
         );
       } catch (err) {
-        resilience.recordFailure(resilienceKey);
+        resilience?.recordFailure(resilienceKey);
         return jsonResponse(
           {
             error: {
@@ -542,6 +572,7 @@ export function createBatch14RouteHandlers(
       const start = performance.now();
       const gate = await runGuardAndResilience(request, "member");
       if (!gate.ok) return gate.response;
+      if (immutable) return jsonResponse({ error: "IMMUTABLE_RECEIPT" }, 405);
 
       const { deps, resilience, resilienceKey, tenantId, actorId } = gate;
       let rawBody: unknown;
@@ -624,7 +655,7 @@ export function createBatch14RouteHandlers(
         }
 
         const latencyMs = Number((performance.now() - start).toFixed(3));
-        resilience.recordSuccess(resilienceKey);
+        resilience?.recordSuccess(resilienceKey);
 
         await deps.repo.recordUsageLedger({
           tenantId,
@@ -646,7 +677,7 @@ export function createBatch14RouteHandlers(
           record: updated.record,
         });
       } catch (err) {
-        resilience.recordFailure(resilienceKey);
+        resilience?.recordFailure(resilienceKey);
         return jsonResponse(
           {
             error: {
@@ -664,6 +695,7 @@ export function createBatch14RouteHandlers(
       const start = performance.now();
       const gate = await runGuardAndResilience(request, "admin");
       if (!gate.ok) return gate.response;
+      if (immutable) return jsonResponse({ error: "IMMUTABLE_RECEIPT" }, 405);
 
       const { deps, resilience, resilienceKey, tenantId, actorId } = gate;
       const url = new URL(request.url);
@@ -689,7 +721,7 @@ export function createBatch14RouteHandlers(
           );
         }
         const latencyMs = Number((performance.now() - start).toFixed(3));
-        resilience.recordSuccess(resilienceKey);
+        resilience?.recordSuccess(resilienceKey);
 
         await deps.repo.recordUsageLedger({
           tenantId,
@@ -709,7 +741,7 @@ export function createBatch14RouteHandlers(
           latencyMs,
         });
       } catch (err) {
-        resilience.recordFailure(resilienceKey);
+        resilience?.recordFailure(resilienceKey);
         return jsonResponse(
           {
             error: {
