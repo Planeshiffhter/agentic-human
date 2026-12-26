@@ -1,3 +1,4 @@
+import { graphKey, queryGraph, readGraphBody } from "./graph";
 import { withR11Runtime } from "../runtime";
 import { performance } from "node:perf_hooks";
 import {
@@ -146,23 +147,10 @@ function evaluateFeatureCreate(
         const evalResult = evaluateCodebaseArchMap(parsed.data, tenantId);
         return {
           ok: true,
-          idempotencyKey:
-            parsed.data.idempotencyKey ??
-            `f62-${parsed.data.commitSha.slice(0, 10)}-${evalResult.tenantGraphSha256.slice(0, 12)}`,
+          idempotencyKey: graphKey(parsed.data.repoSlug),
           status: "active",
-          payloadJson: {
-            repoSlug: parsed.data.repoSlug,
-            commitSha: parsed.data.commitSha,
-            indexerEngine: parsed.data.indexerEngine,
-            symbolEdges: parsed.data.symbolEdges,
-            ...evalResult,
-          },
-          slaSummary: {
-            nodeCount: evalResult.nodeCount,
-            edgeCount: evalResult.edgeCount,
-            hopLatencyMs: evalResult.hopLatencyMs,
-            slaCompliant: evalResult.slaCompliant,
-          },
+          payloadJson: { ...parsed.data, ...evalResult },
+          slaSummary: { ...evalResult, commitSha: parsed.data.commitSha },
         };
       }
       case "R11-F63": {
@@ -303,6 +291,7 @@ export function createBatch13RouteHandlers(
 
 function makeHandlers(featureId: Batch13FeatureId, injectedDeps?: Batch13RouteDeps) {
   const meta = BATCH13_FEATURE_META[featureId];
+  const graph = featureId === "R11-F62";
   const resolveDeps = async (): Promise<Batch13RouteDeps> =>
     injectedDeps ?? getDefaultDeps();
 
@@ -383,12 +372,15 @@ function makeHandlers(featureId: Batch13FeatureId, injectedDeps?: Batch13RouteDe
   return {
     async GET(request: Request): Promise<Response> {
       const start = performance.now();
-      const gate = await runGuardAndResilience(request, "viewer");
+      const gate = await runGuardAndResilience(request, graph ? "member" : "viewer");
       if (!gate.ok) return gate.response;
 
       const { deps, resilience, resilienceKey, tenantId, actorId } = gate;
       try {
         const url = new URL(request.url);
+        if (graph && ["symbol", "repoSlug", "commitSha"].some(key => url.searchParams.has(key))) {
+          return await queryGraph(url.searchParams, deps.repo, tenantId, actorId);
+        }
         const limit = Number(url.searchParams.get("limit") ?? "50");
         const records = await deps.repo.listByTenant(featureId, tenantId, limit);
         const latencyMs = Number((performance.now() - start).toFixed(3));
@@ -398,7 +390,7 @@ function makeHandlers(featureId: Batch13FeatureId, injectedDeps?: Batch13RouteDe
           tenantId,
           featureId,
           operation: "list",
-          units: 1,
+          units: graph ? 0 : 1,
           latencyMs,
           actorId,
           metadata: { count: records.length },
@@ -463,13 +455,14 @@ function makeHandlers(featureId: Batch13FeatureId, injectedDeps?: Batch13RouteDe
 
     async POST(request: Request): Promise<Response> {
       const start = performance.now();
-      const gate = await runGuardAndResilience(request, "member");
+      const gate = await runGuardAndResilience(request, graph ? "admin" : "member");
       if (!gate.ok) return gate.response;
 
       const { deps, resilience, resilienceKey, tenantId, actorId } = gate;
       let rawBody: unknown;
       try {
-        rawBody = await request.json();
+        rawBody = graph ? await readGraphBody(request) : await request.json();
+        if (rawBody instanceof Response) return rawBody;
       } catch {
         return jsonResponse(
           {
@@ -491,7 +484,10 @@ function makeHandlers(featureId: Batch13FeatureId, injectedDeps?: Batch13RouteDe
         );
       }
 
-      const idempotencyKey = request.headers.get("idempotency-key")?.trim() || evaluated.idempotencyKey;
+      const token = request.headers.get("idempotency-key")?.trim();
+      if (graph && !token) return jsonResponse({ error: "RETRY_KEY_REQUIRED" }, 400);
+      const idempotencyKey = graph ? evaluated.idempotencyKey : token || evaluated.idempotencyKey;
+      if (graph) evaluated.payloadJson.retry = canonicalChecksum({ token, actorId });
       try {
         const auditChecksum = canonicalChecksum({
           featureId,
@@ -499,13 +495,22 @@ function makeHandlers(featureId: Batch13FeatureId, injectedDeps?: Batch13RouteDe
           idempotencyKey,
           payloadJson: evaluated.payloadJson,
         });
-        const { record, replayed } = await deps.repo.createIdempotent(featureId, {
-          tenantId,
-          idempotencyKey,
-          status: evaluated.status,
-          payloadJson: evaluated.payloadJson,
-          auditChecksum,
-        });
+        const incoming = { tenantId, idempotencyKey, status: evaluated.status, payloadJson: evaluated.payloadJson, auditChecksum };
+        const prior = graph ? await deps.repo.graph(tenantId, idempotencyKey, true) : null;
+        let result;
+        if (prior && prior.payloadJson.retry !== evaluated.payloadJson.retry) {
+          if (prior.version !== evaluated.payloadJson.expectedVersion || prior.payloadJson.commitSha === evaluated.payloadJson.commitSha) {
+            return jsonResponse({ error: "STALE_SNAPSHOT" }, 409);
+          }
+          const update = await deps.repo.updateOptimistic(featureId, { ...incoming, id: prior.id, expectedVersion: prior.version });
+          if (update.kind !== "ok") return jsonResponse({ error: "STALE_SNAPSHOT" }, 409);
+          result = { record: update.record, replayed: false };
+        } else {
+          if (graph && !prior && evaluated.payloadJson.expectedVersion !== 0) return jsonResponse({ error: "STALE_SNAPSHOT" }, 409);
+          result = await deps.repo.createIdempotent(featureId, incoming);
+        }
+        const { record, replayed } = result;
+        if (graph && replayed && record.auditChecksum !== auditChecksum) return jsonResponse({ error: "RETRY_CONFLICT" }, 409);
         const latencyMs = Number((performance.now() - start).toFixed(3));
         resilience?.recordSuccess(resilienceKey);
 
@@ -557,6 +562,7 @@ function makeHandlers(featureId: Batch13FeatureId, injectedDeps?: Batch13RouteDe
       const start = performance.now();
       const gate = await runGuardAndResilience(request, "member");
       if (!gate.ok) return gate.response;
+      if (graph) return jsonResponse({ error: "SUBMIT_VERSIONED_SNAPSHOT" }, 405);
 
       const { deps, resilience, resilienceKey, tenantId, actorId } = gate;
       let rawBody: unknown;
@@ -679,6 +685,7 @@ function makeHandlers(featureId: Batch13FeatureId, injectedDeps?: Batch13RouteDe
       const start = performance.now();
       const gate = await runGuardAndResilience(request, "admin");
       if (!gate.ok) return gate.response;
+      if (graph) return jsonResponse({ error: "SUBMIT_VERSIONED_SNAPSHOT" }, 405);
 
       const { deps, resilience, resilienceKey, tenantId, actorId } = gate;
       const url = new URL(request.url);
