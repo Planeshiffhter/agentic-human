@@ -6062,7 +6062,7 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 		params.OutputTruncations = append(params.OutputTruncations, boolArrayElement(msg.OutputTruncated))
 	}
 
-	created, err := h.Queries.CreateTaskMessages(r.Context(), params)
+	created, err := h.storeTaskMessages(r.Context(), scope.WorkspaceID, task.IssueID.Valid && !task.ChatSessionID.Valid, params)
 	if err != nil {
 		slog.Error("failed to create task messages", "task_id", taskID, "count", n, "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to persist task message")

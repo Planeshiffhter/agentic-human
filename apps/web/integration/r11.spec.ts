@@ -1,3 +1,5 @@
+import * as replay from "../app/api/v2/r11/execution-replay/route";
+import * as replayAlias from "../app/api/v2/agentic_human/agent-execution-replay-audit-trail/route";
 import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
@@ -71,6 +73,17 @@ beforeAll(async () => {
 afterAll(async () => {
   vi.unstubAllEnvs();
   try {
+    for (const tenant of [a, b]) {
+      const cleanup = await owner.connect();
+      try {
+        await cleanup.query("BEGIN");
+        await cleanup.query("SELECT set_config('r11.teardown', $1, true)", [tenant]);
+        await cleanup.query("DELETE FROM agentic_human_core_f04_state_f04 WHERE tenant_id=$1", [tenant]);
+        await cleanup.query("COMMIT");
+      } finally {
+        cleanup.release(true);
+      }
+    }
     const remaining = await owner.query<{ relname: string }>(`
       SELECT c.relname FROM pg_class c JOIN pg_policy p ON p.polrelid = c.oid
       WHERE c.relnamespace = 'public'::regnamespace AND p.polname = 'r11_workspace'`);
@@ -200,5 +213,47 @@ it("reads a real workspace through every batch and rejects a foreign workspace",
     expect(response.headers.get("cache-control")).toBe("no-store");
     const denied = await handler.GET(request("GET", undefined, randomUUID()));
     expect([401, 403], "batch " + (index + 1)).toContain(denied.status);
+  }
+});
+
+it("serializes replay appends across both route names and rejects forged, stale or rewritten events", async () => {
+  const body = { runId: "test-run", schemaVersion: 1, stepSummary: "Inspect receipt", expectedVersion: 0 };
+  const note = (payload: unknown, key: string) => request("POST", payload, a, key);
+  expect((await replay.POST(note({ ...body, prevChecksum: "GENESIS" }, "new"))).status).toBe(400);
+  expect((await replay.POST(note({ ...body, kind: "daemon" }, "new"))).status).toBe(400);
+  expect((await replayAlias.POST(note({ ...body, schemaVersion: 2 }, "new"))).status).toBe(400);
+  const results = await Promise.all([replay.POST(note(body, "new")), replayAlias.POST(note(body, "new"))]);
+  expect(results.map((response) => response.status).sort()).toEqual([200, 201]);
+  expect((await replay.POST(note({ ...body, stepSummary: "changed" }, "new"))).status).toBe(409);
+  expect((await replayAlias.POST(note(body, "stale"))).status).toBe(409);
+  const parallel = await Promise.all([replay, replayAlias].map((handler, index) =>
+    handler.POST(note({ runId: body.runId, stepSummary: "note " + index }, "event-" + index))));
+  expect(parallel.map((response) => response.status)).toEqual([201, 201]);
+  const { items } = await (await replayAlias.GET(request("GET"))).json();
+  expect(items).toHaveLength(3);
+  expect(items.map((event: { version: number }) => event.version)).toEqual([3, 2, 1]);
+  expect(items[2].prevChecksum).toBe("GENESIS");
+  expect(items[1].prevChecksum).toBe(items[2].auditChecksum);
+  expect(items[0].prevChecksum).toBe(items[1].auditChecksum);
+  expect(items[0].auditChecksum).toMatch(/^[a-f0-9]{64}$/);
+  expect((await (await replay.GET(request("GET", undefined, b))).json()).items).toEqual([]);
+  const stream = request("GET");
+  stream.headers.set("accept", "text/event-stream");
+  expect(await (await replay.GET(stream)).text()).toContain(items[0].auditChecksum);
+  for (const handler of [replay, replayAlias]) {
+    expect((await handler.DELETE(request("DELETE", { id: items[0].id }))).status).toBe(405);
+    expect((await handler.PATCH(request("PATCH", { id: items[0].id, expectedVersion: 3, status: "edited" }))).status).toBe(405);
+  }
+  for (const sql of [
+    "DELETE FROM agentic_human_core_f04_state_f04 WHERE id=$1",
+    "UPDATE agentic_human_core_f04_state_f04 SET audit_checksum='rewritten' WHERE id=$1",
+  ]) {
+    await expect(owner.query(sql, [items[0].id])).rejects.toMatchObject({ code: "42501" });
+  }
+  const fresh = new Pool({ connectionString: url });
+  try {
+    expect((await fresh.query("SELECT r11_replay_digest(t) AS digest FROM agentic_human_core_f04_state_f04 t WHERE id=$1", [items[0].id])).rows[0].digest).toBe(items[0].auditChecksum);
+  } finally {
+    await fresh.end();
   }
 });

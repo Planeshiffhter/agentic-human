@@ -236,6 +236,7 @@ var concurrentIndexCleanups = map[string]string{
 	"865_r11_idx_f79_tenant_updated":                            "idx_f79_tenant_updated",
 	"866_r11_idx_f80_tenant_updated":                            "idx_f80_tenant_updated",
 	"867_r11_idx_batch16_usage_ledger_tenant":                   "idx_batch16_usage_ledger_tenant",
+	"869_r11_replay_position":                                   "idx_r11_replay_position",
 	"753_agent_task_queue_doc_idx":                              "idx_agent_task_queue_doc",
 	"749_app_tool_call_quota_period_scope_idx":                  "uq_app_tool_call_quota_period_scope",
 	"751_app_tool_call_workspace_metered_idx":                   "idx_app_tool_call_workspace_metered",

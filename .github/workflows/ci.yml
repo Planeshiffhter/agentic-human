@@ -336,6 +336,13 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 15
     env:
       DATABASE_URL: postgres://multica:multica@localhost:5432/multica?sslmode=disable
       PORT: "8080"
@@ -408,6 +415,8 @@ jobs:
       - name: Start the API and the web app
         run: |
           (cd server && nohup ./bin/server > "$RUNNER_TEMP/api.log" 2>&1 &)
+          export R11_SIGNING_SECRET="$(openssl rand -hex 32)"
+          export R11_REDIS_URL=redis://127.0.0.1:6379
           (cd apps/web && PORT=3000 REMOTE_API_URL=http://localhost:8080 nohup node_modules/.bin/next start --port 3000 > "$RUNNER_TEMP/web.log" 2>&1 &)
           for url in http://localhost:8080/health http://localhost:3000/; do
             for _ in $(seq 1 60); do
@@ -428,7 +437,7 @@ jobs:
           -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$GITHUB_WORKSPACE"
           -e CI -e DATABASE_URL -e PORT -e FRONTEND_ORIGIN -e PLAYWRIGHT_BASE_URL
           "$IMAGE"
-          node_modules/.bin/playwright test e2e/guest.spec.ts e2e/inbox-section-header-locales.spec.ts e2e/app-rail-labels-locales.spec.ts e2e/r11-overview.spec.ts
+          node_modules/.bin/playwright test e2e/guest.spec.ts e2e/inbox-section-header-locales.spec.ts e2e/app-rail-labels-locales.spec.ts e2e/r11-overview.spec.ts e2e/r11-replay.spec.ts e2e/r11-replay-api.spec.ts
 
       - name: Upload logs and Playwright results
         if: ${{ failure() }}
