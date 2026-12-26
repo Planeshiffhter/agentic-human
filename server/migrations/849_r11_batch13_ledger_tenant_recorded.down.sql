@@ -1,0 +1,1 @@
+DROP INDEX CONCURRENTLY IF EXISTS idx_r11_batch13_ledger_tenant_recorded;

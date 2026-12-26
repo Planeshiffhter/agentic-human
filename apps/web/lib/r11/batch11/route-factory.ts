@@ -1,3 +1,4 @@
+import { withR11Runtime } from "../runtime";
 import { randomUUID } from "node:crypto";
 import {
   createNoStoreJsonResponse,
@@ -11,7 +12,7 @@ import {
   BATCH11_FEATURES,
   Batch11DeleteSchema,
   Batch11PatchSchema,
-  Batch11ResilienceController,
+  type Batch11ResilienceController,
   buildBatch11CloudEvent,
   buildBatch11SseStream,
   evaluateHybridBurstHandoff,
@@ -31,18 +32,15 @@ export interface Batch11HandlerDeps {
   readonly repo: PgBatch11Repository;
   readonly authLookup: AuthLookupPort;
   readonly signingSecret: string;
-  readonly resilience: Batch11ResilienceController;
+  readonly resilience?: Batch11ResilienceController;
 }
 
-async function resolveDefaultDeps(
-  resilience: Batch11ResilienceController
-): Promise<Batch11HandlerDeps> {
+async function resolveDefaultDeps(): Promise<Batch11HandlerDeps> {
   const db = await getR11PgExecutor();
   return {
     repo: new PgBatch11Repository(db),
     authLookup: createPgAuthLookup(db),
     signingSecret: getValidatedSigningSecret(),
-    resilience,
   };
 }
 
@@ -217,12 +215,16 @@ export function createBatch11RouteHandlers(
   feature: Batch11FeatureKey,
   injectedDeps?: Batch11HandlerDeps
 ) {
-  const sharedResilience = injectedDeps?.resilience ?? new Batch11ResilienceController();
+  if (injectedDeps) return makeHandlers(feature, injectedDeps);
+  return withR11Runtime(feature, makeHandlers(feature));
+}
+
+function makeHandlers(feature: Batch11FeatureKey, injectedDeps?: Batch11HandlerDeps) {
   const spec = BATCH11_FEATURES[feature];
 
   async function getDeps(): Promise<Batch11HandlerDeps> {
     if (injectedDeps) return injectedDeps;
-    return resolveDefaultDeps(sharedResilience);
+    return resolveDefaultDeps();
   }
 
   async function authenticate(
@@ -242,14 +244,14 @@ export function createBatch11RouteHandlers(
   }
 
   function checkResilience(deps: Batch11HandlerDeps, tenantId: string): Response | null {
-    const rate = deps.resilience.consumeRateLimit(tenantId);
-    if (!rate.allowed) {
+    const rate = deps.resilience?.consumeRateLimit(tenantId);
+    if (rate && !rate.allowed) {
       return createNoStoreJsonResponse(
         { error: "RATE_LIMITED", message: "Per-tenant rate limit exceeded." },
         429
       );
     }
-    if (deps.resilience.isCircuitOpen(tenantId)) {
+    if (deps.resilience?.isCircuitOpen(tenantId)) {
       return createNoStoreJsonResponse(
         { error: "CIRCUIT_OPEN", message: "Tenant circuit breaker is open." },
         503
@@ -267,7 +269,7 @@ export function createBatch11RouteHandlers(
 
     try {
       const records = await deps.repo.listByTenant(feature, auth.principal.tenantId);
-      deps.resilience.recordSuccess(auth.principal.tenantId);
+      deps.resilience?.recordSuccess(auth.principal.tenantId);
       const latencyMs = measureLatencyMs(startMs);
       const accept = request.headers.get("accept") ?? "";
       if (accept.includes("text/event-stream")) {
@@ -296,7 +298,7 @@ export function createBatch11RouteHandlers(
         200
       );
     } catch {
-      deps.resilience.recordFailure(auth.principal.tenantId);
+      deps.resilience?.recordFailure(auth.principal.tenantId);
       return createNoStoreJsonResponse(
         { error: "STORAGE_FAILURE", message: "Failed to query tenant records." },
         503
@@ -344,7 +346,7 @@ export function createBatch11RouteHandlers(
         status: computed.status,
         payload: computed.payload,
       });
-      deps.resilience.recordSuccess(auth.principal.tenantId);
+      deps.resilience?.recordSuccess(auth.principal.tenantId);
       const latencyMs = measureLatencyMs(startMs);
 
       await deps.repo.recordUsageLedger({
@@ -378,7 +380,7 @@ export function createBatch11RouteHandlers(
         replayed ? 200 : 201
       );
     } catch {
-      deps.resilience.recordFailure(auth.principal.tenantId);
+      deps.resilience?.recordFailure(auth.principal.tenantId);
       return createNoStoreJsonResponse(
         { error: "STORAGE_FAILURE", message: "Failed to persist record." },
         503
@@ -437,7 +439,7 @@ export function createBatch11RouteHandlers(
         );
       }
 
-      deps.resilience.recordSuccess(auth.principal.tenantId);
+      deps.resilience?.recordSuccess(auth.principal.tenantId);
       const latencyMs = measureLatencyMs(startMs);
 
       await deps.repo.recordUsageLedger({
@@ -474,7 +476,7 @@ export function createBatch11RouteHandlers(
         200
       );
     } catch {
-      deps.resilience.recordFailure(auth.principal.tenantId);
+      deps.resilience?.recordFailure(auth.principal.tenantId);
       return createNoStoreJsonResponse(
         { error: "STORAGE_FAILURE", message: "Failed to update record." },
         503
@@ -544,7 +546,7 @@ export function createBatch11RouteHandlers(
         200
       );
     } catch {
-      deps.resilience.recordFailure(auth.principal.tenantId);
+      deps.resilience?.recordFailure(auth.principal.tenantId);
       return createNoStoreJsonResponse(
         { error: "STORAGE_FAILURE", message: "Failed to delete record." },
         503
