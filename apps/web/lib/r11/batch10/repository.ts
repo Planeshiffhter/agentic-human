@@ -64,15 +64,29 @@ export class PgBatch10Repository {
 
   async listByTenant(feature: Batch10FeatureKey, tenantId: string): Promise<readonly Batch10Record[]> {
     const table = this.tableFor(feature);
+    const payload = feature === "f48" ? "payload_json - 'artifactBase64' AS payload_json" : "payload_json";
     const res = await this.db.query<RawBatch10Row>(
-      `SELECT id, tenant_id, idempotency_key, status, payload_json, audit_checksum, version, created_at, updated_at
+      `SELECT id, tenant_id, idempotency_key, status, ${payload}, audit_checksum, version, created_at, updated_at
          FROM ${table}
         WHERE tenant_id = $1
+          ${feature === "f48" ? "AND payload_json ? 'artifactBase64'" : ""}
         ORDER BY updated_at DESC
         LIMIT 100`,
       [tenantId]
     );
     return res.rows.map(mapRow);
+  }
+
+  // A new retry token can point to an existing artifact. Bind every accepted
+  // token, including replays, to its record in the same transaction as usage.
+  async cacheRetry(tenantId: string, actorId: string, operation: string) {
+    const result = await this.db.query<{ record_id: string }>(
+      `SELECT record_id FROM agentic_human_batch10_usage_ledger
+        WHERE tenant_id = $1 AND actor_id = $2 AND feature_id = 'R11-F48' AND operation = $3
+        LIMIT 1`,
+      [tenantId, actorId, operation]
+    );
+    return result.rows[0]?.record_id;
   }
 
   async findByIdempotencyKey(
@@ -172,6 +186,10 @@ export class PgBatch10Repository {
       return { status: "not_found" };
     }
     const current = mapRow(currentRow);
+    if (feature === "f48" && (current.auditChecksum !== canonicalChecksum({
+      tenantId: current.tenantId, idempotencyKey: current.idempotencyKey, status: current.status,
+      payload: current.payload, version: current.version,
+    }) || Object.keys(input.payloadPatch).length)) return { status: "conflict" };
     if (current.version !== input.expectedVersion) {
       return { status: "conflict" };
     }
@@ -217,14 +235,15 @@ export class PgBatch10Repository {
   async deleteByTenant(
     feature: Batch10FeatureKey,
     tenantId: string,
-    id: string
+    id: string,
+    expectedVersion?: number
   ): Promise<boolean> {
     const table = this.tableFor(feature);
     const res = await this.db.query<{ id: string }>(
       `DELETE FROM ${table}
-        WHERE tenant_id = $1 AND id = $2
+        WHERE tenant_id = $1 AND id = $2 AND ($3::integer IS NULL OR version = $3)
         RETURNING id`,
-      [tenantId, id]
+      [tenantId, id, expectedVersion ?? null]
     );
     return res.rows.length > 0;
   }

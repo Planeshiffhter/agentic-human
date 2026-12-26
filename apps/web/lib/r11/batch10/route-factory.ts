@@ -6,7 +6,8 @@ import {
   enforceR11AuthGuard,
   type AuthLookupPort,
 } from "../auth-guard";
-import { getValidatedSigningSecret } from "../crypto";
+import { cacheBody, downloadArtifact, metadata, validateCacheWrite } from "./cache";
+import { getValidatedSigningSecret, sha256Hex } from "../crypto";
 import { getR11PgExecutor } from "../db";
 import {
   attestInlineDiffHunk,
@@ -22,6 +23,8 @@ import {
   F46CreateSchema,
   F47CreateSchema,
   F48CreateSchema,
+  CacheDelete,
+  CachePatch,
   F49CreateSchema,
   F50CreateSchema,
   provisionPreviewMesh,
@@ -120,17 +123,10 @@ function computeEnrichedPayload(
       };
     }
     const cas = evaluateHermeticBuildCache(parsed.data, tenantId);
-    return {
-      ok: true,
-      status: cas.contentHashVerified ? (cas.slaMet ? "cas_verified" : "cache_cold") : "poison_rejected",
-      payload: {
-        toolchain: parsed.data.toolchain,
-        contentHashVerified: cas.contentHashVerified,
-        speedupPercent: cas.speedupPercent,
-        casKey: cas.casKey,
-        slaMet: cas.slaMet,
-      },
-    };
+    if (!cas.contentHashVerified) {
+      return { ok: false, statusCode: 400, code: "CONTENT_HASH_MISMATCH", message: "Verify the artifact bytes and SHA-256." };
+    }
+    return { ok: true, status: "verified", payload: { ...parsed.data, ...cas } };
   }
 
   if (feature === "f49") {
@@ -194,6 +190,7 @@ export function createBatch10RouteHandlers(
 
 function makeHandlers(feature: Batch10FeatureKey, injectedDeps?: Batch10HandlerDeps) {
   const spec = BATCH10_FEATURES[feature];
+  const cache = feature === "f48";
 
   async function getDeps(): Promise<Batch10HandlerDeps> {
     if (injectedDeps) return injectedDeps;
@@ -235,13 +232,18 @@ function makeHandlers(feature: Batch10FeatureKey, injectedDeps?: Batch10HandlerD
 
   async function GET(request: Request): Promise<Response> {
     const startMs = performance.now();
-    const { deps, auth } = await authenticate(request, "viewer");
+    const { deps, auth } = await authenticate(request, cache ? "member" : "viewer");
     if (!auth.ok) return auth.response;
     const blocked = checkResilience(deps, auth.principal.tenantId);
     if (blocked) return blocked;
 
     try {
-      const records = await deps.repo.listByTenant(feature, auth.principal.tenantId);
+      if (cache) {
+        const file = await downloadArtifact(new URL(request.url).searchParams, deps.repo, auth.principal, startMs);
+        if (file) return file;
+      }
+      const rows = await deps.repo.listByTenant(feature, auth.principal.tenantId);
+      const records = cache ? rows.map(metadata) : rows;
       deps.resilience?.recordSuccess(auth.principal.tenantId);
       const latencyMs = measureLatencyMs(startMs);
       const accept = request.headers.get("accept") ?? "";
@@ -281,14 +283,15 @@ function makeHandlers(feature: Batch10FeatureKey, injectedDeps?: Batch10HandlerD
 
   async function POST(request: Request): Promise<Response> {
     const startMs = performance.now();
-    const { deps, auth } = await authenticate(request, "member");
+    const { deps, auth } = await authenticate(request, cache ? "admin" : "member");
     if (!auth.ok) return auth.response;
     const blocked = checkResilience(deps, auth.principal.tenantId);
     if (blocked) return blocked;
 
     let rawBody: unknown;
     try {
-      rawBody = await request.json();
+      rawBody = cache ? await cacheBody(request, request.method === "POST" ? undefined : 4096) : await request.json();
+      if (rawBody instanceof Response) return rawBody;
     } catch {
       return createNoStoreJsonResponse(
         { error: "INVALID_JSON", message: "Request body must be valid JSON." },
@@ -309,16 +312,23 @@ function makeHandlers(feature: Batch10FeatureKey, injectedDeps?: Batch10HandlerD
       );
     }
 
-    const idempotencyKey =
-      request.headers.get("idempotency-key")?.trim() || `auto-${randomUUID()}`;
+    const token = request.headers.get("idempotency-key")?.trim();
+    if (cache && !token) return createNoStoreJsonResponse({ error: "IDEMPOTENCY_KEY_REQUIRED" }, 400);
+    const idempotencyKey = cache ? String(computed.payload.casKey) : token || `auto-${randomUUID()}`;
+    const operation = cache ? "cache_put." + sha256Hex(token ?? "") : "";
 
     try {
-      const { record, replayed } = await deps.repo.create(feature, {
+      const { record: stored, replayed } = await deps.repo.create(feature, {
         tenantId: auth.principal.tenantId,
         idempotencyKey,
         status: computed.status,
         payload: computed.payload,
       });
+      if (cache) {
+        const error = await validateCacheWrite(deps.repo, stored, operation, auth.principal.actorId, idempotencyKey);
+        if (error) return error;
+      }
+      const record = cache ? metadata(stored) : stored;
       deps.resilience?.recordSuccess(auth.principal.tenantId);
       const latencyMs = measureLatencyMs(startMs);
 
@@ -326,7 +336,7 @@ function makeHandlers(feature: Batch10FeatureKey, injectedDeps?: Batch10HandlerD
         tenantId: auth.principal.tenantId,
         featureId: spec.featureId,
         actorId: auth.principal.actorId,
-        operation: replayed ? "create_replayed" : "create",
+        operation: cache ? operation : replayed ? "create_replayed" : "create",
         unitsConsumed: replayed ? 0 : 1,
         latencyMs,
         recordId: record.id,
@@ -363,14 +373,15 @@ function makeHandlers(feature: Batch10FeatureKey, injectedDeps?: Batch10HandlerD
 
   async function PATCH(request: Request): Promise<Response> {
     const startMs = performance.now();
-    const { deps, auth } = await authenticate(request, "member");
+    const { deps, auth } = await authenticate(request, cache ? "admin" : "member");
     if (!auth.ok) return auth.response;
     const blocked = checkResilience(deps, auth.principal.tenantId);
     if (blocked) return blocked;
 
     let rawBody: unknown;
     try {
-      rawBody = await request.json();
+      rawBody = cache ? await cacheBody(request, request.method === "POST" ? undefined : 4096) : await request.json();
+      if (rawBody instanceof Response) return rawBody;
     } catch {
       return createNoStoreJsonResponse(
         { error: "INVALID_JSON", message: "Request body must be valid JSON." },
@@ -378,6 +389,9 @@ function makeHandlers(feature: Batch10FeatureKey, injectedDeps?: Batch10HandlerD
       );
     }
 
+    if (cache && !CachePatch.safeParse(rawBody).success) {
+      return createNoStoreJsonResponse({ error: "IMMUTABLE_ARTIFACT" }, 400);
+    }
     const parsed = Batch10PatchSchema.safeParse(rawBody);
     if (!parsed.success) {
       return createNoStoreJsonResponse(
@@ -434,7 +448,7 @@ function makeHandlers(feature: Batch10FeatureKey, injectedDeps?: Batch10HandlerD
         data: {
           status: updated.record.status,
           version: updated.record.version,
-          payload: updated.record.payload,
+          payload: cache ? metadata(updated.record).payload : updated.record.payload,
         },
       });
 
@@ -443,7 +457,7 @@ function makeHandlers(feature: Batch10FeatureKey, injectedDeps?: Batch10HandlerD
           featureId: spec.featureId,
           contract: spec.contract,
           latencyMs,
-          record: updated.record,
+          record: cache ? metadata(updated.record) : updated.record,
           cloudEvent,
         },
         200
@@ -466,7 +480,8 @@ function makeHandlers(feature: Batch10FeatureKey, injectedDeps?: Batch10HandlerD
 
     let rawBody: unknown;
     try {
-      rawBody = await request.json();
+      rawBody = cache ? await cacheBody(request, request.method === "POST" ? undefined : 4096) : await request.json();
+      if (rawBody instanceof Response) return rawBody;
     } catch {
       return createNoStoreJsonResponse(
         { error: "INVALID_JSON", message: "Request body must be valid JSON." },
@@ -474,6 +489,8 @@ function makeHandlers(feature: Batch10FeatureKey, injectedDeps?: Batch10HandlerD
       );
     }
 
+    const version = cache ? CacheDelete.safeParse(rawBody) : null;
+    if (version && !version.success) return createNoStoreJsonResponse({ error: "VERSION_REQUIRED" }, 400);
     const parsed = Batch10DeleteSchema.safeParse(rawBody);
     if (!parsed.success) {
       return createNoStoreJsonResponse(
@@ -489,9 +506,11 @@ function makeHandlers(feature: Batch10FeatureKey, injectedDeps?: Batch10HandlerD
       const deleted = await deps.repo.deleteByTenant(
         feature,
         auth.principal.tenantId,
-        parsed.data.id
+        parsed.data.id,
+        version?.data.expectedVersion
       );
       if (!deleted) {
+        if (cache) return createNoStoreJsonResponse({ error: "CACHE_MISSING_OR_STALE" }, 409);
         return createNoStoreJsonResponse(
           { error: "NOT_FOUND", message: "Record not found for tenant." },
           404
