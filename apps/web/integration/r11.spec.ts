@@ -1,4 +1,10 @@
 import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import * as cache from "../app/api/v2/r11/build-cache/route";
+import * as cacheAlias from "../app/api/v2/agentic_human/polyglot-hermetic-build-cache-sharing-bazel-cargo-pnpm/route";
 import { Pool } from "pg";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { createBatch1RouteHandlers } from "../lib/r11/batch1/route-factory";
@@ -136,6 +142,134 @@ it("rolls back the task when the ledger fails and conceals driver errors", async
     expect((await owner.query(`SELECT * FROM ${feature} WHERE tenant_id=$1`, [b])).rowCount).toBe(0);
   } finally {
     await owner.query(`GRANT INSERT ON ${ledger} TO ${role}`);
+  }
+});
+
+const cacheTable = "agentic_human_hermetic_build_caches_f48";
+const usageTable = "agentic_human_batch10_usage_ledger";
+const bytes = Buffer.from([0, 255, 192, 80, 49]);
+const address = {
+  toolchain: "cargo", toolchainVersion: "1.88", target: "linux-x86_64",
+  inputDigest: sha256Hex("Cargo.lock and inputs"), expectedContentHash: sha256Hex(bytes),
+};
+const upload = { ...address, artifactBase64: bytes.toString("base64") };
+function download(workspace = a, changes = {}, route = cacheAlias) {
+  return route.GET(new Request("https://app.example.test/api/v2/r11/build-cache?" +
+    new URLSearchParams({ ...address, ...changes }), { headers: request("GET", undefined, workspace).headers }));
+}
+
+it("verifies actual cache bytes across both routes and rejects foreign, stale or corrupted artifacts", async () => {
+  const write = (key: string, changes = {}) => cache.POST(request("POST", { ...upload, ...changes }, a, key));
+  expect((await write("wrong", { artifactBase64: "YWJj" })).status).toBe(400);
+  expect((await write("junk", { coldBuildMs: 1 })).status).toBe(400);
+  expect((await write("")).status).toBe(400);
+  expect((await write("huge", { artifactBase64: "A".repeat(5600000) })).status).toBe(413);
+  const responses = await Promise.all([
+    write("first"), cacheAlias.POST(request("POST", upload, a, "first")), write("second"),
+  ]);
+  expect(responses.map(r => r.status).sort()).toEqual([200, 200, 201]);
+  const results = await Promise.all(responses.map(r => r.json()));
+  const id = results[0].record.id;
+  for (const result of results) {
+    expect(result.record.id).toBe(id);
+    expect(JSON.stringify(result)).not.toContain("artifactBase64");
+  }
+  expect((await write("second", { target: "new" })).status).toBe(409);
+  expect((await owner.query(`SELECT count(*)::int AS n, sum(units_consumed)::int AS units FROM ${usageTable}
+    WHERE tenant_id=$1 AND feature_id='R11-F48'`, [a])).rows).toEqual([{ n: 3, units: 1 }]);
+  // Old metadata-only records must never be offered for download.
+  await owner.query(`INSERT INTO ${cacheTable} (tenant_id, idempotency_key, status, audit_checksum)
+    VALUES ($1, 'legacy', 'cache_cold', 'legacy')`, [a]);
+  const list = await (await cacheAlias.GET(request("GET"))).json();
+  await owner.query(`DELETE FROM ${cacheTable} WHERE tenant_id=$1 AND idempotency_key='legacy'`, [a]);
+  expect(list.records).toHaveLength(1);
+  expect(JSON.stringify(list)).not.toContain("artifactBase64");
+  expect((await (await cache.GET(request("GET", undefined, b))).json()).records).toEqual([]);
+  const events = request("GET");
+  events.headers.set("accept", "text/event-stream");
+  const stream = await (await cache.GET(events)).text();
+  expect(stream).toContain(id);
+  expect(stream).not.toContain("artifactBase64");
+  expect((await download(b)).status).toBe(404);
+  for (const changes of [{ toolchainVersion: "1.89" }, { toolchain: "bazel" }, { inputDigest: sha256Hex("other") },
+    { target: "arm64" }, { expectedContentHash: sha256Hex("wrong") }]) {
+    expect((await download(a, changes)).status).toBe(404);
+  }
+  const hit = await download();
+  expect(hit.status).toBe(200);
+  expect(hit.headers.get("cache-control")).toBe("no-store");
+  expect(Buffer.from(await hit.arrayBuffer())).toEqual(bytes);
+  const invalidate = { id, status: "invalidated", expectedVersion: 1 };
+  expect((await cache.PATCH(request("PATCH", { ...invalidate, payloadPatch: { size: 42 } }))).status).toBe(400);
+  const changed = await cacheAlias.PATCH(request("PATCH", invalidate));
+  expect(changed.status).toBe(200);
+  expect(await changed.text()).not.toContain("artifactBase64");
+  expect((await download()).status).toBe(404);
+  expect((await cache.PATCH(request("PATCH", invalidate))).status).toBe(409);
+  expect((await cache.DELETE(request("DELETE", { id, expectedVersion: 1 }))).status).toBe(409);
+  expect((await cache.PATCH(request("PATCH", { id, status: "verified", expectedVersion: 2 }))).status).toBe(200);
+  expect((await download(a, {}, cache)).status).toBe(200);
+  await owner.query(`UPDATE ${cacheTable} SET payload_json=jsonb_set(payload_json, '{artifactBase64}', '"YWJj"') WHERE id=$1`, [id]);
+  expect((await download()).status).toBe(409);
+  expect((await write("another")).status).toBe(409);
+  expect((await cacheAlias.DELETE(request("DELETE", { id, expectedVersion: 3 }))).status).toBe(200);
+  expect((await download()).status).toBe(404);
+  expect((await write("second")).status).toBe(409);
+  expect((await owner.query(`SELECT 1 FROM ${cacheTable} WHERE tenant_id=$1`, [a])).rowCount).toBe(0);
+});
+
+it("rolls back cache writes and fails closed when accounting or access is unavailable", async () => {
+  await owner.query(`REVOKE INSERT ON ${usageTable} FROM ${role}`);
+  try {
+    expect((await cacheAlias.POST(request("POST", upload, b, "rollback"))).status).toBe(503);
+    expect((await owner.query(`SELECT 1 FROM ${cacheTable} WHERE tenant_id=$1`, [b])).rowCount).toBe(0);
+  } finally {
+    await owner.query(`GRANT INSERT ON ${usageTable} TO ${role}`);
+  }
+  expect((await cache.POST(request("POST", upload, b, "rollback"))).status).toBe(201);
+  try {
+    await owner.query("UPDATE member SET role='member' WHERE workspace_id=$1 AND user_id=$2", [b, user]);
+    expect((await cache.POST(request("POST", upload, b))).status).toBe(403);
+    expect((await download(b)).status).toBe(200);
+    await owner.query("DELETE FROM member WHERE workspace_id=$1 AND user_id=$2", [b, user]);
+    expect((await download(b)).status).toBe(401);
+  } finally {
+    await owner.query("DELETE FROM member WHERE workspace_id=$1 AND user_id=$2", [b, user]);
+    await owner.query("INSERT INTO member (workspace_id, user_id, role) VALUES ($1,$2,'owner')", [b, user]);
+  }
+});
+
+it("restores the pnpm workspace catalog build byte for byte and measures its hot path", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "r11-cache-"));
+  try {
+    const source = "lib/r11/catalog.ts";
+    const version = execFileSync("tsc6", ["--version"], { encoding: "utf8" }).trim().split(" ").at(-1);
+    const args = ["--ignoreConfig", "--target", "es2022", "--skipLibCheck", "--strict", "--outDir", directory, source];
+    const start = performance.now();
+    execFileSync("tsc6", args, { timeout: 15000 });
+    const artifact = readFileSync(join(directory, "catalog.js"));
+    const cold = performance.now() - start;
+    const locator = {
+      toolchain: "pnpm", toolchainVersion: "tsc-" + version, target: "es2022",
+      inputDigest: sha256Hex(readFileSync(source)), expectedContentHash: sha256Hex(artifact),
+    };
+    expect((await cache.POST(request("POST", { ...locator, artifactBase64: artifact.toString("base64") }, a, "catalog"))).status).toBe(201);
+    const timings = [];
+    for (let sample = 0; sample < 10; sample++) {
+      const before = performance.now();
+      const response = await download(a, locator);
+      const restored = Buffer.from(await response.arrayBuffer());
+      const hash = sha256Hex(restored);
+      timings.push(performance.now() - before);
+      expect(response.status).toBe(200);
+      expect(hash).toBe(locator.expectedContentHash);
+      expect(restored.equals(artifact)).toBe(true);
+    }
+    const median = timings.sort((x, y) => x - y)[5]!;
+    console.info("R11-F48 local catalog build", { version, bytes: artifact.length, cold, median,
+      savingPercent: (1 - median / cold) * 100 });
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
   }
 });
 
