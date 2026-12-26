@@ -45,6 +45,9 @@ jobs:
           node-version: "22"
           cache: pnpm
 
+      - name: Install policy dependencies
+        run: pnpm --filter multica install --frozen-lockfile --ignore-scripts
+
       - name: Run repository policy & migration checks
         run: |
           node scripts/check-dependency-catalog.mjs
@@ -68,7 +71,26 @@ jobs:
     needs: [policy]
     if: always()
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: multica
+          POSTGRES_PASSWORD: multica
+          POSTGRES_DB: multica
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U multica -d multica"
+          --health-interval 5s --health-timeout 5s --health-retries 15
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 15
     permissions:
       contents: read
     steps:
@@ -100,10 +122,27 @@ jobs:
           cache: pnpm
 
       - name: Install frozen dependencies
-        run: pnpm install --frozen-lockfile
+        run: pnpm --filter multica --filter "@multica/web..." install --frozen-lockfile
 
       - name: Lint and typecheck R11 production modules
         run: |
-          pnpm --filter @multica/web exec eslint --max-warnings=0 lib/r11
-          pnpm --filter @multica/web exec vitest run --reporter=json --outputFile=/tmp/r11-vitest-report.json lib/r11
+          pnpm --filter @multica/web exec eslint --max-warnings=0 lib/r11 features/r11-prod integration app/api/v2/r11 config/runtime-urls.ts config/runtime-urls.test.ts test/vitest.r11.config.ts
+          pnpm --filter @multica/web exec next typegen
+          pnpm --filter @multica/web exec tsc --noEmit
+          pnpm --filter @multica/web exec vitest run --reporter=json --outputFile=/tmp/r11-vitest-report.json lib/r11 features/r11-prod config/runtime-urls.test.ts proxy.test.ts
           node scripts/ci/verify-pr-evidence.mjs --test-report /tmp/r11-vitest-report.json
+
+      - name: Set up Go for the migration runner
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+
+      - name: Check tenant isolation and usage with PostgreSQL and Redis
+        env:
+          DATABASE_URL: postgres://multica:multica@127.0.0.1:5432/multica?sslmode=disable
+          R11_REDIS_URL: redis://127.0.0.1:6379
+        run: |
+          (cd server && go run ./cmd/migrate up)
+          export R11_INTEGRATION_DATABASE_URL="$DATABASE_URL"
+          pnpm --filter @multica/web exec vitest run --config test/vitest.r11.config.ts

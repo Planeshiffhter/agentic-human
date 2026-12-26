@@ -2,11 +2,6 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Batch14Workbench } from "./batch14-workbench";
 
-vi.mock("next/navigation", () => ({
-  useParams: () => ({ workspaceSlug: "acme" }),
-  usePathname: () => "/acme/r11-prod/batch14",
-}));
-
 describe("Batch14Workbench (R11-F66..F70)", () => {
   afterEach(() => {
     vi.restoreAllMocks();
