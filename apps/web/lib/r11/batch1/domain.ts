@@ -87,21 +87,17 @@ export const F03CreateSchema = z.object({
   statusLabel: z.enum(["active", "idle", "co-editing"]).default("co-editing"),
 });
 
-export const F04CreateSchema = z.object({
-  runId: z.string().min(1).max(128),
-  stepSummary: z.string().min(1).max(500),
-  sourceSpans: z
-    .array(
-      z.object({
-        file: z.string().min(1).max(256),
-        startLine: z.number().int().min(1),
-        endLine: z.number().int().min(1),
-      })
-    )
-    .min(1)
-    .max(50),
-  confidence: z.number().min(0).max(1),
-  prevChecksum: z.string().min(1).max(128).default("GENESIS"),
+export const F04CreateSchema = z.strictObject({
+  schemaVersion: z.literal(1).default(1),
+  runId: z.string().trim().min(1).max(128),
+  stepSummary: z.string().trim().min(1).max(500),
+  sourceSpans: z.array(z.strictObject({
+    file: z.string().trim().min(1).max(256),
+    startLine: z.number().int().positive(),
+    endLine: z.number().int().positive(),
+  }).refine((span) => span.startLine <= span.endLine, "Invalid line range")).max(50).default([]),
+  confidence: z.number().min(0).max(1).optional(),
+  expectedVersion: z.number().int().nonnegative().optional(),
 });
 
 export const F05CreateSchema = z.object({
