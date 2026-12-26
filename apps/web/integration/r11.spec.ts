@@ -13,6 +13,8 @@ import { createBatch9RouteHandlers } from "../lib/r11/batch9/route-factory";
 import { createBatch10RouteHandlers } from "../lib/r11/batch10/route-factory";
 import { createBatch11RouteHandlers } from "../lib/r11/batch11/route-factory";
 import { createBatch12RouteHandlers } from "../lib/r11/batch12/route-factory";
+import * as graph from "../app/api/v2/r11/codebase-map/route";
+import * as graphAlias from "../app/api/v2/agentic_human/legacy-codebase-archaeological-map-r42-graph-sync/route";
 import { createBatch13RouteHandlers } from "../lib/r11/batch13/route-factory";
 import * as formal from "../app/api/v2/r11/formal-verification/route";
 import * as formalAlias from "../app/api/v2/agentic_human/formal-contract-property-based-verification-node/route";
@@ -190,6 +192,57 @@ it("shares admission and failures across requests without blocking another works
   await Promise.all(Array.from({ length: 5 }, () => recordFailure(scope)));
   expect(await admitRequest(scope)).toBe(503);
   expect(await admitRequest("r11:{" + randomUUID() + ":test}")).toBe(200);
+});
+
+it("atomically replaces a symbol index and rejects stale or foreign graph reads", async () => {
+  const repoSlug = "org/repo";
+  const make = (commitSha: string, name: string, expectedVersion: number) => ({
+    schemaVersion: 1, expectedVersion, repoSlug, commitSha, indexerEngine: "typescript",
+    symbols: [
+      { id: "a.ts:1:12", name: "charge", path: "a.ts", line: 1 },
+      { id: "b.ts:2:7", name, path: "b.ts", line: 2 },
+    ],
+    symbolEdges: [{ fromSymbol: "a.ts:1:12", toSymbol: "b.ts:2:7", relation: "calls" }],
+  });
+  const before = make("1".repeat(40), "save", 0);
+  const next = make("2".repeat(40), "persist", 1);
+  const query = (commitSha: string, symbol: string, tenant = a) => graphAlias.GET(new Request(
+    "https://app.example.test/api/v2/r11/codebase-map?" + new URLSearchParams({ repoSlug, commitSha, symbol }),
+    { headers: request("GET", undefined, tenant).headers }));
+  expect((await graph.POST(request("POST", { ...before, symbols: [] }))).status).toBe(400);
+  expect((await graph.POST(request("POST", { ...before, hopLatencyMs: 0 }))).status).toBe(400);
+  const concurrent = await Promise.all([graph.POST(request("POST", before)), graphAlias.POST(request("POST", before))]);
+  expect(concurrent.map(r => r.status).sort()).toEqual([200, 201]);
+  expect((await query(before.commitSha, "save", b)).status).toBe(404);
+  expect((await query(before.commitSha, "save")).status).toBe(200);
+  expect((await graph.POST(request("POST", next))).status).toBe(409);
+  await owner.query(`REVOKE INSERT ON agentic_human_batch13_usage_ledger FROM ${role}`);
+  try {
+    expect((await graph.POST(request("POST", next, a, "second"))).status).toBe(503);
+  } finally {
+    await owner.query(`GRANT INSERT ON agentic_human_batch13_usage_ledger TO ${role}`);
+  }
+  expect((await query(before.commitSha, "save")).status).toBe(200);
+  const update = await graphAlias.POST(request("POST", next, a, "second"));
+  expect((await update.json()).record.version).toBe(2);
+  expect((await graph.POST(request("POST", next, a, "second"))).status).toBe(200);
+  expect((await graph.POST(request("POST", before, a, "stale"))).status).toBe(409);
+  expect((await query(before.commitSha, "save")).status).toBe(404);
+  expect((await query(next.commitSha, "save")).status).toBe(404);
+  const samples = [];
+  for (let i = 0; i < 20; i++) {
+    const data = await (await query(next.commitSha, "charge")).json();
+    expect(data.neighbors[0].name).toBe("persist");
+    expect(data.edges).toEqual(next.symbolEdges);
+    samples.push(data.hopLatencyMs);
+  }
+  console.info("R11-F62 p95 hop ms", samples.sort((x, y) => x - y)[18]);
+  const list = await (await graph.GET(request("GET"))).json();
+  expect(list.records).toHaveLength(1);
+  expect(list.records[0].payloadJson.symbols).toBeUndefined();
+  expect((await graph.DELETE(request("DELETE"))).status).toBe(405);
+  const usage = await owner.query("SELECT sum(units)::int AS units FROM agentic_human_batch13_usage_ledger WHERE tenant_id=$1 AND feature_id='R11-F62'", [a]);
+  expect(usage.rows[0].units).toBe(2);
 });
 
 it("uses the HTTP retry key in batch 16 and charges just once per distinct create", async () => {
