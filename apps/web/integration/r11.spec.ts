@@ -2,6 +2,20 @@ import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { createBatch1RouteHandlers } from "../lib/r11/batch1/route-factory";
+import { createBatch2RouteHandlers } from "../lib/r11/batch2/route-factory";
+import { createBatch3RouteHandlers } from "../lib/r11/batch3/route-factory";
+import { createBatch4RouteHandlers } from "../lib/r11/batch4/route-factory";
+import { createBatch5RouteHandlers } from "../lib/r11/batch5/route-factory";
+import { createBatch6RouteHandlers } from "../lib/r11/batch6/route-factory";
+import { createBatch7RouteHandlers } from "../lib/r11/batch7/route-factory";
+import { createBatch8RouteHandlers } from "../lib/r11/batch8/route-factory";
+import { createBatch9RouteHandlers } from "../lib/r11/batch9/route-factory";
+import { createBatch10RouteHandlers } from "../lib/r11/batch10/route-factory";
+import { createBatch11RouteHandlers } from "../lib/r11/batch11/route-factory";
+import { createBatch12RouteHandlers } from "../lib/r11/batch12/route-factory";
+import { createBatch13RouteHandlers } from "../lib/r11/batch13/route-factory";
+import { createBatch14RouteHandlers } from "../lib/r11/batch14/route-factory";
+import { createBatch15Handlers } from "../lib/r11/batch15/route-factory";
 import { createBatch16Handlers } from "../lib/r11/batch16/route-factory";
 import { sha256Hex } from "../lib/r11/crypto";
 import { admitRequest, recordFailure } from "../lib/r11/admission";
@@ -20,8 +34,6 @@ const token = randomUUID();
 const api = createBatch1RouteHandlers("f02");
 const task = { taskTitle: "Build", agentPool: "tests", estimatedUnits: 7 };
 const feature = "agentic_human_core_f02_state_f02";
-const finops = "agentic_human_finops_velocity_f76";
-const meter = "agentic_human_batch16_usage_ledger";
 const ledger = "agentic_human_core_f02_usage_ledger";
 
 function request(method: string, body?: unknown, workspace = a, key = "run-1") {
@@ -35,8 +47,14 @@ beforeAll(async () => {
   await owner.query(`CREATE ROLE ${role} LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${password}'`);
   await owner.query(`GRANT SELECT, UPDATE ON workspace, member TO ${role}`);
   await owner.query(`GRANT SELECT ON personal_access_token TO ${role}`);
-  await owner.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON ${feature}, ${finops} TO ${role}`);
-  await owner.query(`GRANT SELECT, INSERT ON ${ledger}, ${meter} TO ${role}`);
+  const tables = await owner.query<{ relname: string }>(`
+    SELECT c.relname FROM pg_class c JOIN pg_policy p ON p.polrelid = c.oid
+    WHERE c.relnamespace = 'public'::regnamespace AND p.polname = 'r11_workspace'`);
+  for (const { relname } of tables.rows) {
+    if (!/^agentic_human_[a-z0-9_]+$/.test(relname)) throw new Error("Unexpected R11 table");
+    const grants = relname.endsWith("_usage_ledger") ? "SELECT, INSERT" : "SELECT, INSERT, UPDATE, DELETE";
+    await owner.query(`GRANT ${grants} ON ${relname} TO ${role}`);
+  }
   await owner.query('INSERT INTO "user" (id, name, email) VALUES ($1, $2, $3)', [user, "R11", user + "@example.test"]);
   for (const id of [a, b]) {
     await owner.query("INSERT INTO workspace (id, name, slug) VALUES ($1, 'Integration', $2)", [id, id]);
@@ -53,7 +71,11 @@ beforeAll(async () => {
 afterAll(async () => {
   vi.unstubAllEnvs();
   try {
-    for (const table of [feature, ledger, finops, meter]) {
+    const remaining = await owner.query<{ relname: string }>(`
+      SELECT c.relname FROM pg_class c JOIN pg_policy p ON p.polrelid = c.oid
+      WHERE c.relnamespace = 'public'::regnamespace AND p.polname = 'r11_workspace'`);
+    for (const { relname: table } of remaining.rows) {
+      if (!/^agentic_human_[a-z0-9_]+$/.test(table)) throw new Error("Unexpected R11 table");
       await owner.query(`DELETE FROM ${table} WHERE tenant_id IN ($1, $2)`, [a, b]);
     }
     await owner.query("DELETE FROM personal_access_token WHERE user_id=$1", [user]);
@@ -150,5 +172,33 @@ it("denies writes as soon as a membership is revoked", async () => {
     expect((await owner.query(`SELECT * FROM ${feature} WHERE tenant_id=$1`, [b])).rowCount).toBe(0);
   } finally {
     await owner.query("INSERT INTO member (workspace_id,user_id,role) VALUES ($1,$2,'owner')", [b,user]);
+  }
+});
+
+it("reads a real workspace through every batch and rejects a foreign workspace", async () => {
+  const handlers = [
+    createBatch1RouteHandlers("f01"),
+    createBatch2RouteHandlers("f06"),
+    createBatch3RouteHandlers("f11"),
+    createBatch4RouteHandlers("f16"),
+    createBatch5RouteHandlers("f21"),
+    createBatch6RouteHandlers("f26"),
+    createBatch7RouteHandlers("f31"),
+    createBatch8RouteHandlers("f36"),
+    createBatch9RouteHandlers("f41"),
+    createBatch10RouteHandlers("f46"),
+    createBatch11RouteHandlers("f51"),
+    createBatch12RouteHandlers("R11-F56"),
+    createBatch13RouteHandlers("R11-F61"),
+    createBatch14RouteHandlers("R11-F66"),
+    createBatch15Handlers("R11-F71"),
+    createBatch16Handlers("R11-F76"),
+  ];
+  for (const [index, handler] of handlers.entries()) {
+    const response = await handler.GET(request("GET"));
+    expect(response.status, "batch " + (index + 1)).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    const denied = await handler.GET(request("GET", undefined, randomUUID()));
+    expect([401, 403], "batch " + (index + 1)).toContain(denied.status);
   }
 });
