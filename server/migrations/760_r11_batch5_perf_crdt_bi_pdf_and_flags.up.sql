@@ -15,9 +15,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_perf_benchmark_runs_f21 (
   CONSTRAINT uq_r11_f21_tenant_idem UNIQUE (tenant_id, idempotency_key)
 );
 
-CREATE INDEX IF NOT EXISTS idx_r11_f21_tenant_updated
-  ON agentic_human_perf_benchmark_runs_f21 (tenant_id, updated_at DESC);
-
 CREATE TABLE IF NOT EXISTS agentic_human_collab_crdt_snapshots_f22 (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id TEXT NOT NULL,
@@ -30,9 +27,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_collab_crdt_snapshots_f22 (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CONSTRAINT uq_r11_f22_tenant_idem UNIQUE (tenant_id, idempotency_key)
 );
-
-CREATE INDEX IF NOT EXISTS idx_r11_f22_tenant_updated
-  ON agentic_human_collab_crdt_snapshots_f22 (tenant_id, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS agentic_human_report_schedules_f23 (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -47,9 +41,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_report_schedules_f23 (
   CONSTRAINT uq_r11_f23_tenant_idem UNIQUE (tenant_id, idempotency_key)
 );
 
-CREATE INDEX IF NOT EXISTS idx_r11_f23_tenant_updated
-  ON agentic_human_report_schedules_f23 (tenant_id, updated_at DESC);
-
 CREATE TABLE IF NOT EXISTS agentic_human_document_export_jobs_f24 (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id TEXT NOT NULL,
@@ -62,9 +53,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_document_export_jobs_f24 (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CONSTRAINT uq_r11_f24_tenant_idem UNIQUE (tenant_id, idempotency_key)
 );
-
-CREATE INDEX IF NOT EXISTS idx_r11_f24_tenant_updated
-  ON agentic_human_document_export_jobs_f24 (tenant_id, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS agentic_human_experiment_assignments_f25 (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -79,9 +67,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_experiment_assignments_f25 (
   CONSTRAINT uq_r11_f25_tenant_idem UNIQUE (tenant_id, idempotency_key)
 );
 
-CREATE INDEX IF NOT EXISTS idx_r11_f25_tenant_updated
-  ON agentic_human_experiment_assignments_f25 (tenant_id, updated_at DESC);
-
 CREATE TABLE IF NOT EXISTS agentic_human_batch5_usage_ledger (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id TEXT NOT NULL,
@@ -94,6 +79,3 @@ CREATE TABLE IF NOT EXISTS agentic_human_batch5_usage_ledger (
   audit_checksum TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-
-CREATE INDEX IF NOT EXISTS idx_r11_batch5_usage_tenant_feature
-  ON agentic_human_batch5_usage_ledger (tenant_id, feature_id, created_at DESC);

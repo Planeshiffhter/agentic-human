@@ -15,9 +15,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_regional_shard_directory_f36 (
   CONSTRAINT uq_r11_f36_tenant_idem UNIQUE (tenant_id, idempotency_key)
 );
 
-CREATE INDEX IF NOT EXISTS idx_r11_f36_tenant_updated
-  ON agentic_human_regional_shard_directory_f36 (tenant_id, updated_at DESC);
-
 CREATE TABLE IF NOT EXISTS agentic_human_ecosystem_federation_links_f37 (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id TEXT NOT NULL,
@@ -30,9 +27,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_ecosystem_federation_links_f37 (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CONSTRAINT uq_r11_f37_tenant_idem UNIQUE (tenant_id, idempotency_key)
 );
-
-CREATE INDEX IF NOT EXISTS idx_r11_f37_tenant_updated
-  ON agentic_human_ecosystem_federation_links_f37 (tenant_id, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS agentic_human_standalone_web_profiles_f38 (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -47,9 +41,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_standalone_web_profiles_f38 (
   CONSTRAINT uq_r11_f38_tenant_idem UNIQUE (tenant_id, idempotency_key)
 );
 
-CREATE INDEX IF NOT EXISTS idx_r11_f38_tenant_updated
-  ON agentic_human_standalone_web_profiles_f38 (tenant_id, updated_at DESC);
-
 CREATE TABLE IF NOT EXISTS agentic_human_desktop_runtime_manifests_f39 (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id TEXT NOT NULL,
@@ -62,9 +53,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_desktop_runtime_manifests_f39 (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CONSTRAINT uq_r11_f39_tenant_idem UNIQUE (tenant_id, idempotency_key)
 );
-
-CREATE INDEX IF NOT EXISTS idx_r11_f39_tenant_updated
-  ON agentic_human_desktop_runtime_manifests_f39 (tenant_id, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS agentic_human_platform_integration_waves_f40 (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -79,9 +67,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_platform_integration_waves_f40 (
   CONSTRAINT uq_r11_f40_tenant_idem UNIQUE (tenant_id, idempotency_key)
 );
 
-CREATE INDEX IF NOT EXISTS idx_r11_f40_tenant_updated
-  ON agentic_human_platform_integration_waves_f40 (tenant_id, updated_at DESC);
-
 CREATE TABLE IF NOT EXISTS agentic_human_batch8_usage_ledger (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id TEXT NOT NULL,
@@ -94,6 +79,3 @@ CREATE TABLE IF NOT EXISTS agentic_human_batch8_usage_ledger (
   audit_checksum TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-
-CREATE INDEX IF NOT EXISTS idx_r11_batch8_usage_tenant_feature
-  ON agentic_human_batch8_usage_ledger (tenant_id, feature_id, created_at DESC);
