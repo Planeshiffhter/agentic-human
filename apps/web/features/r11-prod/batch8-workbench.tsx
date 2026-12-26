@@ -1,5 +1,7 @@
 "use client";
 
+import { UnavailableBatch, useInstalledTabs } from "./installed-tabs";
+
 import { workspaceRequest } from "./workspace-request";
 
 import { useCallback, useEffect, useState } from "react";
@@ -87,17 +89,26 @@ const BATCH8_TABS: readonly FeatureTabMeta[] = [
 type LoadStatus = "loading" | "ready" | "error" | "degraded";
 
 export function Batch8Workbench() {
-  const [activeKey, setActiveKey] = useState<Batch8FeatureKey>("f36");
+  const { tabs, initial } = useInstalledTabs(BATCH8_TABS);
+  if (!initial) return <UnavailableBatch />;
+  return <InstalledWorkbench key={initial.endpoint} tabs={tabs} initial={initial} />;
+}
+
+function InstalledWorkbench({ tabs, initial }: {
+  readonly tabs: typeof BATCH8_TABS;
+  readonly initial: (typeof BATCH8_TABS)[number];
+}) {
+  const [activeKey, setActiveKey] = useState<Batch8FeatureKey>(initial.key);
   const [records, setRecords] = useState<readonly Batch8Record[]>([]);
   const [loadStatus, setLoadStatus] = useState<LoadStatus>("loading");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [payloadText, setPayloadText] = useState<string>(() =>
-    JSON.stringify(BATCH8_TABS[0]?.defaultPayload ?? {}, null, 2)
+    JSON.stringify(initial.defaultPayload ?? {}, null, 2)
   );
   const [submitting, setSubmitting] = useState(false);
 
-  const activeTab = BATCH8_TABS.find((t) => t.key === activeKey) ?? BATCH8_TABS[0]!;
+  const activeTab = tabs.find((t) => t.key === activeKey) ?? initial;
 
   const fetchRecords = useCallback(async (endpoint: string) => {
     setLoadStatus("loading");
@@ -228,7 +239,7 @@ export function Batch8Workbench() {
       </header>
 
       <nav aria-label="Batch 8 Features" className="flex flex-wrap gap-2">
-        {BATCH8_TABS.map((tab) => (
+        {tabs.map((tab) => (
           <button
             key={tab.key}
             type="button"

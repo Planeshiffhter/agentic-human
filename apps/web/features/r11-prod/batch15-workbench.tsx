@@ -1,5 +1,7 @@
 "use client";
 
+import { UnavailableBatch, useInstalledTabs } from "./installed-tabs";
+
 import { workspaceRequest } from "./workspace-request";
 
 import { useCallback, useEffect, useState } from "react";
@@ -139,18 +141,23 @@ const FEATURE_TABS: readonly FeatureTabConfig[] = [
   },
 ];
 
-export function Batch15Workbench({
-  workspaceId = "ws-default",
-}: {
-  readonly workspaceId?: string;
+export function Batch15Workbench() {
+  const { tabs, initial } = useInstalledTabs(FEATURE_TABS);
+  if (!initial) return <UnavailableBatch />;
+  return <InstalledWorkbench key={initial.endpoint} tabs={tabs} initial={initial} />;
+}
+
+function InstalledWorkbench({ tabs, initial }: {
+  readonly tabs: typeof FEATURE_TABS;
+  readonly initial: (typeof FEATURE_TABS)[number];
 }) {
-  const [activeTab, setActiveTab] = useState<FeatureTabConfig>(FEATURE_TABS[0]!);
+  const [activeTab, setActiveTab] = useState<FeatureTabConfig>(initial);
   const [records, setRecords] = useState<readonly Batch15Record[]>([]);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [payloadDraft, setPayloadDraft] = useState(
-    FEATURE_TABS[0]!.defaultPayload
+    initial.defaultPayload
   );
   const [healthState, setHealthState] = useState<"healthy" | "degraded">(
     "healthy"
@@ -159,9 +166,8 @@ export function Batch15Workbench({
   const authHeaders = useCallback(
     () => ({
       "Content-Type": "application/json",
-      "x-r11-workspace-id": workspaceId,
     }),
-    [workspaceId]
+    []
   );
 
   const loadRecords = useCallback(
@@ -320,7 +326,7 @@ export function Batch15Workbench({
       </div>
 
       <div className="flex flex-wrap gap-2">
-        {FEATURE_TABS.map((tab) => (
+        {tabs.map((tab) => (
           <button
             key={tab.id}
             type="button"

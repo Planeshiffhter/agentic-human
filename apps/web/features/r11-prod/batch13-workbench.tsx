@@ -1,5 +1,7 @@
 "use client";
 
+import { UnavailableBatch, useInstalledTabs } from "./installed-tabs";
+
 import { workspaceRequest } from "./workspace-request";
 
 import { useCallback, useEffect, useState } from "react";
@@ -155,9 +157,18 @@ const FEATURE_TABS: readonly FeatureTabConfig[] = [
 ];
 
 export function Batch13Workbench() {
-  const [activeTabId, setActiveTabId] = useState<FeatureTabConfig["id"]>("R11-F61");
+  const { tabs, initial } = useInstalledTabs(FEATURE_TABS);
+  if (!initial) return <UnavailableBatch />;
+  return <InstalledWorkbench key={initial.endpoint} tabs={tabs} initial={initial} />;
+}
+
+function InstalledWorkbench({ tabs, initial }: {
+  readonly tabs: typeof FEATURE_TABS;
+  readonly initial: (typeof FEATURE_TABS)[number];
+}) {
+  const [activeTabId, setActiveTabId] = useState<FeatureTabConfig["id"]>(initial.id);
   const activeTab =
-    FEATURE_TABS.find((t) => t.id === activeTabId) ?? FEATURE_TABS[0]!;
+    tabs.find((t) => t.id === activeTabId) ?? initial;
 
   const [payloadText, setPayloadText] = useState<string>(activeTab.defaultPayload);
   const [records, setRecords] = useState<readonly Batch13Record[]>([]);
@@ -320,7 +331,7 @@ export function Batch13Workbench() {
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap gap-2" role="tablist">
-            {FEATURE_TABS.map((tab) => {
+            {tabs.map((tab) => {
               const selected = tab.id === activeTab.id;
               return (
                 <button

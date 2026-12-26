@@ -14,6 +14,7 @@ const HealthSchema = z.object({
     probeLatencyMs: z.number().nonnegative(),
     error: z.string().optional(),
   }),
+  installedIds: z.array(z.string()).default([]),
   batchesRegistered: z.number().int().nonnegative(),
   featuresTotal: z.number().int().nonnegative(),
   checkedAt: z.iso.datetime(),
@@ -46,6 +47,7 @@ export function R11OverviewHub({ workspaceSlug }: { readonly workspaceSlug: stri
       setHealth({
         status: "degraded",
         database: { status: "unavailable", probeLatencyMs: 0, error: "Network probe failed" },
+        installedIds: [],
         batchesRegistered: 16,
         featuresTotal: R11_PRODUCTION_CATALOG.length,
         checkedAt: new Date().toISOString(),
@@ -124,7 +126,7 @@ export function R11OverviewHub({ workspaceSlug }: { readonly workspaceSlug: stri
         </div>
         <div className="rounded-lg border p-4">
           <div className="text-xs text-muted-foreground">REST & Roadmap Alias Routes</div>
-          <div className="mt-1 text-2xl font-semibold">161 catalog paths</div>
+          <div className="mt-1 text-2xl font-semibold">{health?.installedIds.length ?? 0} of 80 route pairs installed</div>
           <div className="mt-0.5 text-xs text-muted-foreground">
             80 /api/v2/r11/* + 80 /api/v2/agentic_human/* + /health
           </div>
@@ -189,12 +191,18 @@ export function R11OverviewHub({ workspaceSlug }: { readonly workspaceSlug: stri
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2">
               <code className="text-[11px] text-muted-foreground">{item.restPath}</code>
-              <Link
-                href={`/${workspaceSlug}/r11-prod/batch${item.batch}`}
-                className="rounded-md border px-2.5 py-1 text-xs font-medium hover:bg-muted"
-              >
-                Open Batch {item.batch} Workbench
-              </Link>
+              {health?.installedIds.includes(item.featureId) ? (
+                <Link
+                  href={`/${workspaceSlug}/r11-prod/batch${item.batch}?feature=${item.featureId}`}
+                  className="rounded-md border px-2.5 py-1 text-xs font-medium hover:bg-muted"
+                >
+                  Open Batch {item.batch} Workbench
+                </Link>
+              ) : (
+                <span className="px-2.5 py-1 text-xs text-muted-foreground">
+                  {loadingHealth ? "Checking routes…" : health?.status === "healthy" ? "Not installed" : "Route status unavailable"}
+                </span>
+              )}
             </div>
           </article>
         ))}

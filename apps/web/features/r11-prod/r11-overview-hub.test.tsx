@@ -17,6 +17,7 @@ describe("R11OverviewHub", () => {
           JSON.stringify({
             status: "healthy",
             database: { status: "connected", probeLatencyMs: 3.4 },
+            installedIds: ["R11-F01"],
             batchesRegistered: 16,
             featuresTotal: 80,
             checkedAt: new Date().toISOString(),
@@ -32,6 +33,9 @@ describe("R11OverviewHub", () => {
       expect(screen.getByTestId("r11-overview-health-badge").textContent).toContain("Healthy");
     });
 
+    expect(screen.getAllByRole("link")).toHaveLength(1);
+    expect(screen.getByRole("link").getAttribute("href")).toBe("/acme/r11-prod/batch1?feature=R11-F01");
+    expect(screen.getAllByText("Not installed")).toHaveLength(79);
     expect(screen.getByText(/R11-F01 • Batch 1/i)).toBeTruthy();
     expect(screen.getByText(/R11-F80 • Batch 16/i)).toBeTruthy();
 
@@ -39,6 +43,7 @@ describe("R11OverviewHub", () => {
       target: { value: "Firecracker" },
     });
     expect(screen.getByText(/Sub-Second Firecracker MicroVM Snapshot Pool/i)).toBeTruthy();
+    expect(screen.queryByRole("link")).toBeNull();
     expect(screen.queryByText(/Yjs\/Hocuspocus Shared CRDT Sync Hub/i)).toBeNull();
   });
 

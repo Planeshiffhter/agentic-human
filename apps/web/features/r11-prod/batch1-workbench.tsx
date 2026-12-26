@@ -1,5 +1,7 @@
 "use client";
 
+import { UnavailableBatch, useInstalledTabs } from "./installed-tabs";
+
 import { workspaceRequest } from "./workspace-request";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
@@ -75,7 +77,16 @@ function buildCreateBody(tab: Batch1FeatureKey, title: string): Record<string, u
 }
 
 export function Batch1Workbench() {
-  const [activeTab, setActiveTab] = useState<Batch1FeatureKey>("f01");
+  const { tabs, initial } = useInstalledTabs(TABS);
+  if (!initial) return <UnavailableBatch />;
+  return <InstalledWorkbench key={initial.endpoint} tabs={tabs} initial={initial} />;
+}
+
+function InstalledWorkbench({ tabs, initial }: {
+  readonly tabs: typeof TABS;
+  readonly initial: (typeof TABS)[number];
+}) {
+  const [activeTab, setActiveTab] = useState<Batch1FeatureKey>(initial.key);
   const [items, setItems] = useState<WorkbenchItem[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [degradedMode, setDegradedMode] = useState<boolean>(false);
@@ -84,7 +95,7 @@ export function Batch1Workbench() {
   const [titleInput, setTitleInput] = useState<string>("");
   const [submitting, setSubmitting] = useState<boolean>(false);
 
-  const currentTab = TABS.find((t) => t.key === activeTab) ?? TABS[0]!;
+  const currentTab = tabs.find((t) => t.key === activeTab) ?? initial;
 
   const fetchItems = useCallback(async () => {
     setLoading(true);
@@ -223,7 +234,7 @@ export function Batch1Workbench() {
       </header>
 
       <nav className="flex flex-wrap gap-2" aria-label="Batch 1 Features">
-        {TABS.map((tab) => (
+        {tabs.map((tab) => (
           <button
             key={tab.key}
             type="button"

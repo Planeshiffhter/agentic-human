@@ -1,6 +1,6 @@
 # R11 deployment and verification
 
-The foundation supplies the catalog, shared handlers, workbenches and database health probe. Each feature PR adds two route entry points and a contract suite. Enable a feature only after deploying and testing its own entry points.
+The foundation supplies the catalog, shared handlers, workbenches and database health probe. Each feature PR adds two route entry points and a contract suite. The build checks for both `route.ts` files. The overview enables a workbench link only for a pair included in the deployed build. Rebuild after adding or removing routes. This check establishes route availability only. A feature owner must separately test behavior and provider access.
 
 ## Service configuration
 

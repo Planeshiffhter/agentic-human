@@ -1,5 +1,7 @@
 "use client";
 
+import { UnavailableBatch, useInstalledTabs } from "./installed-tabs";
+
 import { workspaceRequest } from "./workspace-request";
 
 import { useCallback, useEffect, useState } from "react";
@@ -112,7 +114,16 @@ const TAB_CONFIG: readonly {
 ];
 
 export function Batch3Workbench() {
-  const [activeTab, setActiveTab] = useState<Batch3TabKey>("f11");
+  const { tabs, initial } = useInstalledTabs(TAB_CONFIG);
+  if (!initial) return <UnavailableBatch />;
+  return <InstalledWorkbench key={initial.endpoint} tabs={tabs} initial={initial} />;
+}
+
+function InstalledWorkbench({ tabs, initial }: {
+  readonly tabs: typeof TAB_CONFIG;
+  readonly initial: (typeof TAB_CONFIG)[number];
+}) {
+  const [activeTab, setActiveTab] = useState<Batch3TabKey>(initial.key);
   const [records, setRecords] = useState<readonly Batch3ApiRecord[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -122,7 +133,7 @@ export function Batch3Workbench() {
   const [inputLabel, setInputLabel] = useState<string>("");
   const [submitting, setSubmitting] = useState<boolean>(false);
 
-  const currentTab = TAB_CONFIG.find((t) => t.key === activeTab) ?? TAB_CONFIG[0]!;
+  const currentTab = tabs.find((t) => t.key === activeTab) ?? initial;
 
   const loadRecords = useCallback(async () => {
     setLoading(true);
@@ -273,7 +284,7 @@ export function Batch3Workbench() {
       </header>
 
       <nav aria-label="Batch 3 features" className="flex flex-wrap gap-2">
-        {TAB_CONFIG.map((tab) => (
+        {tabs.map((tab) => (
           <button
             key={tab.key}
             type="button"

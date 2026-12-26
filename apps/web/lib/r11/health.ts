@@ -17,6 +17,7 @@ export async function buildR11HealthResponse(injectedDb?: PgExecutor): Promise<R
 
   const probeLatencyMs = Math.max(0, Math.round((performance.now() - startMs) * 100) / 100);
   const healthy = dbStatus === "connected";
+  const installed = new Set((process.env.R11_INSTALLED_IDS ?? "").split(","));
 
   return createNoStoreJsonResponse(
     {
@@ -27,6 +28,7 @@ export async function buildR11HealthResponse(injectedDb?: PgExecutor): Promise<R
         ...(dbError ? { error: dbError } : {}),
       },
       batchesRegistered: new Set(R11_PRODUCTION_CATALOG.map((item) => item.batch)).size,
+      installedIds: R11_PRODUCTION_CATALOG.filter((entry) => installed.has(entry.featureId)).map((entry) => entry.featureId),
       featuresTotal: R11_PRODUCTION_CATALOG.length,
       features: R11_PRODUCTION_CATALOG,
       checkedAt: new Date().toISOString(),

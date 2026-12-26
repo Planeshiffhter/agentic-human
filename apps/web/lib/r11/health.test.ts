@@ -1,7 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildR11HealthResponse } from "./health";
 import { R11_PRODUCTION_CATALOG } from "./catalog";
 import type { PgExecutor } from "./db";
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 describe("GET /api/v2/r11/health & 80-Feature Production Catalog", () => {
   it("contains all 80 unique features R11-F01..R11-F80 across Batches 1..16", () => {
@@ -13,6 +17,7 @@ describe("GET /api/v2/r11/health & 80-Feature Production Catalog", () => {
   });
 
   it("returns 200 healthy with Cache-Control: no-store when PostgreSQL responds to SELECT 1", async () => {
+    vi.stubEnv("R11_INSTALLED_IDS", "R11-F01,R11-F04,R11-F01,unknown");
     const healthyDb: PgExecutor = {
       async query<T extends Record<string, unknown>>() {
         return { rows: [{ ok: 1 }] as unknown as readonly T[], rowCount: 1 };
@@ -24,12 +29,14 @@ describe("GET /api/v2/r11/health & 80-Feature Production Catalog", () => {
     const body = (await res.json()) as {
       status: string;
       batchesRegistered: number;
+      installedIds: string[];
       featuresTotal: number;
       database: { status: string };
     };
     expect(body.status).toBe("healthy");
     expect(body.batchesRegistered).toBe(16);
     expect(body.featuresTotal).toBe(80);
+    expect(body.installedIds).toEqual(["R11-F01", "R11-F04"]);
     expect(body.database.status).toBe("connected");
   });
 
