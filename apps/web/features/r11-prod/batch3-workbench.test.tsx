@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "tenant-alpha" }));
+vi.mock("@multica/core/platform", () => ({ getCurrentWsId: () => "tenant-alpha" }));
 import { Batch3Workbench } from "./batch3-workbench";
 
 afterEach(() => {
@@ -63,7 +66,7 @@ describe("Batch3Workbench UI", () => {
       });
     vi.stubGlobal("fetch", fetchMock);
 
-    render(<Batch3Workbench />);
+    render(<QueryClientProvider client={new QueryClient()}><Batch3Workbench /></QueryClientProvider>);
 
     await waitFor(() => {
       expect(screen.getByText(/No R11-F11 records found/i)).toBeTruthy();
@@ -103,7 +106,7 @@ describe("Batch3Workbench UI", () => {
       });
     vi.stubGlobal("fetch", fetchMock);
 
-    render(<Batch3Workbench />);
+    render(<QueryClientProvider client={new QueryClient()}><Batch3Workbench /></QueryClientProvider>);
 
     await waitFor(() => {
       expect(screen.getByTestId("health-badge").textContent).toBe(
@@ -114,7 +117,7 @@ describe("Batch3Workbench UI", () => {
     fireEvent.click(screen.getByRole("button", { name: /R11-F15/i }));
 
     await waitFor(() => {
-      expect(screen.getByRole("alert").textContent).toContain("Authentication required");
+      expect(screen.getByRole("alert").textContent).toContain("Workspace access required");
     });
   });
 });

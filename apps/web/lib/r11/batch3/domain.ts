@@ -1,3 +1,4 @@
+import { revision } from "../release-artifact";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
@@ -111,15 +112,52 @@ export const F14CreateSchema = z.object({
   status: z.enum(["active", "indexed", "completed"]).default("completed"),
 });
 
+const contract = z.record(z.string().regex(/^[a-zA-Z0-9_./:{}-]{1,120}$/), z.string().trim().min(1).max(128))
+  .refine(x => Object.keys(x).length > 0 && Object.keys(x).length <= 500);
+const httpStatus = z.number().int().min(100).max(599);
 export const F15CreateSchema = z.object({
-  suiteName: z.string().min(1).max(160),
-  baselineSchema: z.record(z.string(), z.string()),
-  candidateSchema: z.record(z.string(), z.string()),
-  idorCasesTested: z.number().int().min(1).max(10_000).default(10),
-  idorCasesBlocked: z.number().int().min(0).max(10_000).default(10),
-  pipelineDurationSec: z.number().min(0).max(3600).default(120),
-  status: z.enum(["active", "passed", "failed"]).default("active"),
-});
+  schemaVersion: z.literal(1), revision,
+  suiteName: z.string().trim().min(1).max(100),
+  baselineSchema: contract,
+  candidateSchema: contract,
+  ci: z.object({
+    revision,
+    durationMs: z.number().min(1).max(86400000),
+    timedOut: z.boolean(),
+    tests: z.array(z.enum(["passed", "failed", "pending", "skipped", "todo", "disabled"])).min(1).max(50000),
+    foreignReads: z.array(httpStatus).min(10).max(1000),
+  }).strict(),
+  load: z.object({
+    revision, samples: z.array(z.object({
+      ms: z.number().min(0).max(3600000),
+      status: httpStatus.nullable(),
+    }).strict()).min(20).max(10000),
+  }).strict(),
+}).strict();
+
+export function evaluateQuality(data: z.infer<typeof F15CreateSchema>) {
+  const { ci, load, revision, suiteName } = data;
+  if (ci.revision !== revision || load.revision !== revision) return null;
+  const drift = detectSchemaDrift(data.baselineSchema, data.candidateSchema);
+  const sorted = load.samples.map(s => s.ms).sort((a, b) => a - b);
+  const p95Ms = sorted[Math.ceil(sorted.length * 0.95) - 1]!;
+  const errors = load.samples.filter(s => s.status === null || s.status < 200 || s.status >= 400).length;
+  const timeout = ci.timedOut || load.samples.some(s => s.status === null || s.status === 408 || s.status === 504);
+  const idorCasesBlocked = ci.foreignReads.filter(s => [401, 403, 404].includes(s)).length;
+  const passed = ci.tests.filter(s => s === "passed").length;
+  const reasons = [
+    ...(drift.breakingChanges.length ? ["contract"] : []),
+    ...(idorCasesBlocked !== ci.foreignReads.length ? ["workspace isolation"] : []),
+    ...(ci.tests.length !== passed ? ["tests"] : []),
+    ...(ci.durationMs >= 480000 ? ["duration"] : []),
+    ...(p95Ms > 250 ? ["p95"] : []),
+    ...(errors * 100 > sorted.length ? ["error rate"] : []),
+    ...(timeout ? ["timeout"] : []),
+  ];
+  return { revision, suiteName, ...drift, reasons, idorCasesBlocked, idorCasesTested: ci.foreignReads.length,
+    passed, tests: ci.tests.length, durationMs: ci.durationMs, p95Ms, errors, samples: sorted.length,
+    errorRate: errors / sorted.length, timeout, gatePassed: reasons.length === 0, inputDigest: canonicalChecksum(data) };
+}
 
 export const Batch3PatchSchema = z.object({
   id: z.string().min(1).max(128),
@@ -341,14 +379,14 @@ export function detectSchemaDrift(
   const additiveChanges: string[] = [];
 
   for (const [field, baseType] of Object.entries(baseline)) {
-    if (!(field in candidate)) {
+    if (!Object.hasOwn(candidate, field)) {
       breakingChanges.push(`removed:${field}`);
     } else if (candidate[field] !== baseType) {
       breakingChanges.push(`type_changed:${field}:${baseType}->${candidate[field]}`);
     }
   }
   for (const [field, candType] of Object.entries(candidate)) {
-    if (!(field in baseline)) {
+    if (!Object.hasOwn(baseline, field)) {
       additiveChanges.push(`added:${field}:${candType}`);
     }
   }

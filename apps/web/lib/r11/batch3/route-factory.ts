@@ -1,3 +1,4 @@
+import { readArtifact } from "../release-artifact";
 import { withR11Runtime } from "../runtime";
 import { randomUUID } from "node:crypto";
 import {
@@ -18,7 +19,7 @@ import {
   buildBatch3SseStream,
   computeHybridSearchRrf,
   computeOutboxPartition,
-  detectSchemaDrift,
+  evaluateQuality,
   evaluateAdaptiveTelemetrySample,
   F11CreateSchema,
   F12CreateSchema,
@@ -58,7 +59,7 @@ function computeEnrichedPayload(
   signingSecret: string
 ):
   | { readonly ok: true; readonly status: string; readonly payload: Record<string, unknown> }
-  | { readonly ok: false; readonly statusCode: 400 | 403; readonly code: string; readonly message: string } {
+  | { readonly ok: false; readonly statusCode: 400 | 403 | 409; readonly code: string; readonly message: string } {
   if (feature === "f11") {
     const parsed = F11CreateSchema.safeParse(rawBody);
     if (!parsed.success) {
@@ -213,23 +214,9 @@ function computeEnrichedPayload(
       message: parsed.error.issues[0]?.message ?? "Invalid R11-F15 payload",
     };
   }
-  const drift = detectSchemaDrift(parsed.data.baselineSchema, parsed.data.candidateSchema);
-  const idorClean = parsed.data.idorCasesBlocked >= parsed.data.idorCasesTested;
-  const passed = drift.breakingChanges.length === 0 && idorClean;
-  return {
-    ok: true,
-    status: passed ? "passed" : "failed",
-    payload: {
-      suiteName: parsed.data.suiteName,
-      breakingChanges: drift.breakingChanges,
-      additiveChanges: drift.additiveChanges,
-      hasDrift: drift.hasDrift,
-      idorCasesTested: parsed.data.idorCasesTested,
-      idorCasesBlocked: parsed.data.idorCasesBlocked,
-      pipelineDurationSec: parsed.data.pipelineDurationSec,
-      gatePassed: passed,
-    },
-  };
+  const payload = evaluateQuality(parsed.data);
+  if (!payload) return { ok: false, statusCode: 409, code: "STALE_REVISION", message: "CI and load data must match the target commit" };
+  return { ok: true, payload, status: payload.timeout ? "timeout" : payload.gatePassed ? "passed" : "failed" };
 }
 
 export function createBatch3RouteHandlers(
@@ -275,7 +262,8 @@ function makeHandlers(feature: Batch3FeatureKey, depsOverride?: Batch3HandlerDep
       );
     }
 
-    const records = await deps.repo.listByTenant(feature, tenantId);
+    const rows = await deps.repo.listByTenant(feature, tenantId);
+    const records = feature === "f15" ? rows.filter(r => typeof r.payload.inputDigest === "string").slice(0, 20) : rows;
     const latencyMs = measureLatencyMs(startMs);
     await deps.repo.appendUsageLedger({
       tenantId,
@@ -313,7 +301,7 @@ function makeHandlers(feature: Batch3FeatureKey, depsOverride?: Batch3HandlerDep
     const startMs = performance.now();
     const deps = await getDeps();
     const auth = await enforceR11AuthGuard(request, {
-      requiredRole: "member",
+      requiredRole: feature === "f15" ? "admin" : "member",
       lookup: deps.authLookup,
       signingSecret: deps.signingSecret,
     });
@@ -335,7 +323,7 @@ function makeHandlers(feature: Batch3FeatureKey, depsOverride?: Batch3HandlerDep
 
     let rawBody: unknown;
     try {
-      rawBody = await request.json();
+      rawBody = feature === "f15" ? await readArtifact(request) : await request.json();
     } catch {
       return createNoStoreJsonResponse(
         { error: { code: "INVALID_JSON", message: "Request body must be valid JSON" } },
@@ -364,8 +352,11 @@ function makeHandlers(feature: Batch3FeatureKey, depsOverride?: Batch3HandlerDep
       },
     });
 
+    if (feature === "f15" && replayed && computed.payload.inputDigest !== record.payload.inputDigest) {
+      return createNoStoreJsonResponse({ error: { code: "IDEMPOTENCY_CONFLICT" } }, 409);
+    }
     const latencyMs = measureLatencyMs(startMs);
-    await deps.repo.appendUsageLedger({
+    if (feature !== "f15" || !replayed) await deps.repo.appendUsageLedger({
       tenantId,
       featureId: meta.featureId,
       actorId,
@@ -404,6 +395,7 @@ function makeHandlers(feature: Batch3FeatureKey, depsOverride?: Batch3HandlerDep
       signingSecret: deps.signingSecret,
     });
     if (!auth.ok) return auth.response;
+    if (feature === "f15") return createNoStoreJsonResponse({ error: { code: "IMMUTABLE_REPORT" } }, 409);
 
     const { tenantId, actorId } = auth.principal;
     if (deps.resilience?.isDegraded(tenantId)) {
@@ -502,6 +494,7 @@ function makeHandlers(feature: Batch3FeatureKey, depsOverride?: Batch3HandlerDep
       signingSecret: deps.signingSecret,
     });
     if (!auth.ok) return auth.response;
+    if (feature === "f15") return createNoStoreJsonResponse({ error: { code: "IMMUTABLE_REPORT" } }, 409);
 
     const { tenantId, actorId } = auth.principal;
     if (deps.resilience?.isDegraded(tenantId)) {
