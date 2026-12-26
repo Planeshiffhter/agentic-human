@@ -1,5 +1,7 @@
 "use client";
 
+import { workspaceRequest } from "./workspace-request";
+
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import type { Batch1FeatureKey } from "@/lib/r11/batch1/repository";
 
@@ -88,7 +90,7 @@ export function Batch1Workbench() {
     setLoading(true);
     setErrorMessage(null);
     try {
-      const response = await fetch(currentTab.endpoint, {
+      const response = await workspaceRequest(currentTab.endpoint, {
         method: "GET",
         credentials: "include",
         headers: { accept: "application/json" },
@@ -123,7 +125,7 @@ export function Batch1Workbench() {
     setErrorMessage(null);
     setSuccessMessage(null);
     try {
-      const response = await fetch(currentTab.endpoint, {
+      const response = await workspaceRequest(currentTab.endpoint, {
         method: "POST",
         credentials: "include",
         headers: {
@@ -153,7 +155,7 @@ export function Batch1Workbench() {
     setSuccessMessage(null);
     try {
       const nextStatus = activeTab === "f05" ? "approved" : "completed";
-      const response = await fetch(currentTab.endpoint, {
+      const response = await workspaceRequest(currentTab.endpoint, {
         method: "PATCH",
         credentials: "include",
         headers: { "content-type": "application/json" },
@@ -180,7 +182,7 @@ export function Batch1Workbench() {
     setErrorMessage(null);
     setSuccessMessage(null);
     try {
-      const response = await fetch(currentTab.endpoint, {
+      const response = await workspaceRequest(currentTab.endpoint, {
         method: "DELETE",
         credentials: "include",
         headers: { "content-type": "application/json" },

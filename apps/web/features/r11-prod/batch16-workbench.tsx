@@ -1,5 +1,7 @@
 "use client";
 
+import { workspaceRequest } from "./workspace-request";
+
 import { useCallback, useEffect, useState } from "react";
 
 interface Batch16Record {
@@ -165,7 +167,7 @@ export function Batch16Workbench({
       setLoading(true);
       setErrorMsg(null);
       try {
-        const res = await fetch(tab.endpoint, {
+        const res = await workspaceRequest(tab.endpoint, {
           method: "GET",
           headers: authHeaders(),
         });
@@ -217,7 +219,7 @@ export function Batch16Workbench({
     }
 
     try {
-      const res = await fetch(activeTab.endpoint, {
+      const res = await workspaceRequest(activeTab.endpoint, {
         method: "POST",
         headers: authHeaders(),
         body: JSON.stringify(parsed),
@@ -247,7 +249,7 @@ export function Batch16Workbench({
     setSuccessMsg(null);
     const nextStatus = record.status === "paused" ? "active" : "paused";
     try {
-      const res = await fetch(activeTab.endpoint, {
+      const res = await workspaceRequest(activeTab.endpoint, {
         method: "PATCH",
         headers: authHeaders(),
         body: JSON.stringify({
@@ -273,7 +275,7 @@ export function Batch16Workbench({
     setErrorMsg(null);
     setSuccessMsg(null);
     try {
-      const res = await fetch(
+      const res = await workspaceRequest(
         `${activeTab.endpoint}?id=${encodeURIComponent(record.id)}`,
         {
           method: "DELETE",

@@ -1,5 +1,7 @@
 "use client";
 
+import { workspaceRequest } from "./workspace-request";
+
 import { useCallback, useEffect, useState } from "react";
 
 interface Batch12Record {
@@ -186,7 +188,7 @@ export function Batch12Workbench() {
     setLoading(true);
     setErrorMessage(null);
     try {
-      const res = await fetch(endpoint, {
+      const res = await workspaceRequest(endpoint, {
         method: "GET",
         credentials: "include",
       });
@@ -228,7 +230,7 @@ export function Batch12Workbench() {
     setSuccessMessage(null);
     try {
       const parsed = JSON.parse(payloadText) as Record<string, unknown>;
-      const res = await fetch(activeTab.endpoint, {
+      const res = await workspaceRequest(activeTab.endpoint, {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
@@ -262,7 +264,7 @@ export function Batch12Workbench() {
   async function handleComplete(rec: Batch12Record) {
     setErrorMessage(null);
     setSuccessMessage(null);
-    const res = await fetch(activeTab.endpoint, {
+    const res = await workspaceRequest(activeTab.endpoint, {
       method: "PATCH",
       credentials: "include",
       headers: { "Content-Type": "application/json" },
@@ -289,7 +291,7 @@ export function Batch12Workbench() {
   async function handleDelete(rec: Batch12Record) {
     setErrorMessage(null);
     setSuccessMessage(null);
-    const res = await fetch(
+    const res = await workspaceRequest(
       `${activeTab.endpoint}?id=${encodeURIComponent(rec.id)}`,
       {
         method: "DELETE",

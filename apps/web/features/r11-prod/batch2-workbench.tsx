@@ -1,5 +1,7 @@
 "use client";
 
+import { workspaceRequest } from "./workspace-request";
+
 import { useCallback, useEffect, useState } from "react";
 
 type Batch2TabKey = "f06" | "f07" | "f08" | "f09" | "f10";
@@ -139,7 +141,7 @@ export function Batch2Workbench() {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(currentTab.endpoint, {
+      const res = await workspaceRequest(currentTab.endpoint, {
         method: "GET",
         credentials: "include",
         headers: { Accept: "application/json" },
@@ -171,7 +173,7 @@ export function Batch2Workbench() {
     setError(null);
     setStatusMessage(null);
     try {
-      const res = await fetch(currentTab.endpoint, {
+      const res = await workspaceRequest(currentTab.endpoint, {
         method: "POST",
         credentials: "include",
         headers: {
@@ -203,7 +205,7 @@ export function Batch2Workbench() {
     setStatusMessage(null);
     const nextStatus = record.status === "completed" ? "active" : "completed";
     try {
-      const res = await fetch(currentTab.endpoint, {
+      const res = await workspaceRequest(currentTab.endpoint, {
         method: "PATCH",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
@@ -232,7 +234,7 @@ export function Batch2Workbench() {
     setError(null);
     setStatusMessage(null);
     try {
-      const res = await fetch(currentTab.endpoint, {
+      const res = await workspaceRequest(currentTab.endpoint, {
         method: "DELETE",
         credentials: "include",
         headers: { "Content-Type": "application/json" },

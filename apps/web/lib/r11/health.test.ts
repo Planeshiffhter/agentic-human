@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildR11HealthResponse } from "@/app/api/v2/r11/health/route";
+import { buildR11HealthResponse } from "./health";
 import { R11_PRODUCTION_CATALOG } from "./catalog";
 import type { PgExecutor } from "./db";
 
@@ -23,12 +23,12 @@ describe("GET /api/v2/r11/health & 80-Feature Production Catalog", () => {
     expect(res.headers.get("cache-control")).toBe("no-store");
     const body = (await res.json()) as {
       status: string;
-      batchesCompleted: number;
+      batchesRegistered: number;
       featuresTotal: number;
       database: { status: string };
     };
     expect(body.status).toBe("healthy");
-    expect(body.batchesCompleted).toBe(16);
+    expect(body.batchesRegistered).toBe(16);
     expect(body.featuresTotal).toBe(80);
     expect(body.database.status).toBe("connected");
   });
@@ -48,6 +48,6 @@ describe("GET /api/v2/r11/health & 80-Feature Production Catalog", () => {
     };
     expect(body.status).toBe("degraded");
     expect(body.database.status).toBe("unavailable");
-    expect(body.database.error).toContain("connection refused");
+    expect(body.database.error).toBe("Database health probe failed");
   });
 });

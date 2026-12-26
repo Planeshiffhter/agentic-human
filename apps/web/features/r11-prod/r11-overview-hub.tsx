@@ -4,17 +4,22 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { R11_PRODUCTION_CATALOG, type R11CatalogEntry } from "@/lib/r11/catalog";
 
-interface HealthPayload {
-  readonly status: "healthy" | "degraded";
-  readonly database: {
-    readonly status: "connected" | "unavailable";
-    readonly probeLatencyMs: number;
-    readonly error?: string;
-  };
-  readonly batchesCompleted: number;
-  readonly featuresTotal: number;
-  readonly checkedAt: string;
-}
+import { parseWithFallback } from "@multica/core/api/schema";
+import { z } from "zod";
+
+const HealthSchema = z.object({
+  status: z.enum(["healthy", "degraded"]),
+  database: z.object({
+    status: z.enum(["connected", "unavailable"]),
+    probeLatencyMs: z.number().nonnegative(),
+    error: z.string().optional(),
+  }),
+  batchesRegistered: z.number().int().nonnegative(),
+  featuresTotal: z.number().int().nonnegative(),
+  checkedAt: z.iso.datetime(),
+});
+
+type HealthPayload = z.infer<typeof HealthSchema>;
 
 export function R11OverviewHub({ workspaceSlug }: { readonly workspaceSlug: string }) {
   const [health, setHealth] = useState<HealthPayload | null>(null);
@@ -30,13 +35,18 @@ export function R11OverviewHub({ workspaceSlug }: { readonly workspaceSlug: stri
         headers: { Accept: "application/json" },
         cache: "no-store",
       });
-      const data = (await res.json()) as HealthPayload;
+      const data = parseWithFallback<HealthPayload | null>(
+        await res.json(), HealthSchema, null, { endpoint: "/api/v2/r11/health" }
+      );
+      if (!data || (data.status === "healthy" && (!res.ok || data.database.status !== "connected"))) {
+        throw new Error("Invalid health response");
+      }
       setHealth(data);
     } catch {
       setHealth({
         status: "degraded",
         database: { status: "unavailable", probeLatencyMs: 0, error: "Network probe failed" },
-        batchesCompleted: 16,
+        batchesRegistered: 16,
         featuresTotal: R11_PRODUCTION_CATALOG.length,
         checkedAt: new Date().toISOString(),
       });
@@ -71,8 +81,7 @@ export function R11OverviewHub({ workspaceSlug }: { readonly workspaceSlug: stri
             R11 Production Control Plane (R11-F01–R11-F80)
           </h1>
           <p className="text-sm text-muted-foreground">
-            Unified 4-layer production suite: live PostgreSQL persistence, real Node/WebCrypto
-            attestation, fail-closed PAT/session auth, and CloudEvents 1.0 + SSE streams.
+            The health check measures database connectivity. Each feature requires its own deployed route.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -98,10 +107,10 @@ export function R11OverviewHub({ workspaceSlug }: { readonly workspaceSlug: stri
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div className="rounded-lg border p-4">
-          <div className="text-xs text-muted-foreground">Production Features Mounted</div>
+          <div className="text-xs text-muted-foreground">Catalog entries</div>
           <div className="mt-1 text-2xl font-semibold">{R11_PRODUCTION_CATALOG.length} / 80</div>
           <div className="mt-0.5 text-xs text-muted-foreground">
-            Issue #1: 40/40 • Issue #2: 40/40 (Batches 1–16)
+            16 batches across two roadmaps
           </div>
         </div>
         <div className="rounded-lg border p-4">
@@ -115,7 +124,7 @@ export function R11OverviewHub({ workspaceSlug }: { readonly workspaceSlug: stri
         </div>
         <div className="rounded-lg border p-4">
           <div className="text-xs text-muted-foreground">REST & Roadmap Alias Routes</div>
-          <div className="mt-1 text-2xl font-semibold">161 Endpoints</div>
+          <div className="mt-1 text-2xl font-semibold">161 catalog paths</div>
           <div className="mt-0.5 text-xs text-muted-foreground">
             80 /api/v2/r11/* + 80 /api/v2/agentic_human/* + /health
           </div>
