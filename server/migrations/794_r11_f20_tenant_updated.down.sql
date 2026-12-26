@@ -1,0 +1,1 @@
+DROP INDEX CONCURRENTLY IF EXISTS idx_r11_f20_tenant_updated;

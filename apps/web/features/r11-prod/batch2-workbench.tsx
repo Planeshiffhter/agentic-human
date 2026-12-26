@@ -1,5 +1,9 @@
 "use client";
 
+import { UnavailableBatch, useInstalledTabs } from "./installed-tabs";
+
+import { workspaceRequest } from "./workspace-request";
+
 import { useCallback, useEffect, useState } from "react";
 
 type Batch2TabKey = "f06" | "f07" | "f08" | "f09" | "f10";
@@ -123,7 +127,16 @@ const TAB_CONFIG: readonly {
 ];
 
 export function Batch2Workbench() {
-  const [activeTab, setActiveTab] = useState<Batch2TabKey>("f06");
+  const { tabs, initial } = useInstalledTabs(TAB_CONFIG);
+  if (!initial) return <UnavailableBatch />;
+  return <InstalledWorkbench key={initial.endpoint} tabs={tabs} initial={initial} />;
+}
+
+function InstalledWorkbench({ tabs, initial }: {
+  readonly tabs: typeof TAB_CONFIG;
+  readonly initial: (typeof TAB_CONFIG)[number];
+}) {
+  const [activeTab, setActiveTab] = useState<Batch2TabKey>(initial.key);
   const [records, setRecords] = useState<readonly Batch2ApiRecord[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -133,13 +146,13 @@ export function Batch2Workbench() {
   const [inputLabel, setInputLabel] = useState<string>("");
   const [submitting, setSubmitting] = useState<boolean>(false);
 
-  const currentTab = TAB_CONFIG.find((t) => t.key === activeTab) ?? TAB_CONFIG[0]!;
+  const currentTab = tabs.find((t) => t.key === activeTab) ?? initial;
 
   const loadRecords = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(currentTab.endpoint, {
+      const res = await workspaceRequest(currentTab.endpoint, {
         method: "GET",
         credentials: "include",
         headers: { Accept: "application/json" },
@@ -171,7 +184,7 @@ export function Batch2Workbench() {
     setError(null);
     setStatusMessage(null);
     try {
-      const res = await fetch(currentTab.endpoint, {
+      const res = await workspaceRequest(currentTab.endpoint, {
         method: "POST",
         credentials: "include",
         headers: {
@@ -203,7 +216,7 @@ export function Batch2Workbench() {
     setStatusMessage(null);
     const nextStatus = record.status === "completed" ? "active" : "completed";
     try {
-      const res = await fetch(currentTab.endpoint, {
+      const res = await workspaceRequest(currentTab.endpoint, {
         method: "PATCH",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
@@ -232,7 +245,7 @@ export function Batch2Workbench() {
     setError(null);
     setStatusMessage(null);
     try {
-      const res = await fetch(currentTab.endpoint, {
+      const res = await workspaceRequest(currentTab.endpoint, {
         method: "DELETE",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
@@ -286,7 +299,7 @@ export function Batch2Workbench() {
       </header>
 
       <nav aria-label="Batch 2 features" className="flex flex-wrap gap-2">
-        {TAB_CONFIG.map((tab) => (
+        {tabs.map((tab) => (
           <button
             key={tab.key}
             type="button"

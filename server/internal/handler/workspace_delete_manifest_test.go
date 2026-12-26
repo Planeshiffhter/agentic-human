@@ -191,6 +191,12 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"workspace_share_link":               workspaceDelete,
 }
 
+func init() {
+	for _, table := range r11WorkspaceTables {
+		workspaceDeletionManifest[table] = workspaceDelete
+	}
+}
+
 func TestWorkspaceDeletionManifestCoversPublicSchema(t *testing.T) {
 	if testPool == nil {
 		t.Skip("database not available")
