@@ -14,7 +14,7 @@ export function git(repo, ...args) {
   });
 }
 export function filePath(value) {
-  if (!/^[a-zA-Z0-9_][a-zA-Z0-9_.\/-]{0,180}\.mjs$/.test(value) ||
+  if (!/^[a-zA-Z0-9_][a-zA-Z0-9_./-]{0,180}\.mjs$/.test(value) ||
       posix.normalize(value) !== value || value.includes("/.")) throw Error("Expected a tracked mjs file");
   return value;
 }

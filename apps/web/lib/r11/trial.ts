@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { digest } from "./release-artifact";
 
-export const modulePath = z.string().regex(/^[a-zA-Z0-9_][a-zA-Z0-9_.\/-]{0,180}\.mjs$/)
+export const modulePath = z.string().regex(/^[a-zA-Z0-9_][a-zA-Z0-9_./-]{0,180}\.mjs$/)
   .refine(x => !x.includes("/.") && !x.includes("//"));
 export const result = z.object({
   sourceDigest: digest, testDigest: digest,
