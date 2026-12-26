@@ -122,15 +122,15 @@ export function ExecutionReplay({ endpoint }: { readonly endpoint: string }) {
       {page && latest && (
         <form onSubmit={annotate} className="flex flex-wrap items-end gap-3 rounded-md border p-4">
           <label className="grid gap-1 text-sm">Run ID
-            <input required maxLength={128} disabled={pending} className="rounded border p-2" value={runId}
+            <input required maxLength={128} disabled={pending} className="rounded-md border p-2" value={runId}
               onChange={(e) => { retry.current = null; setRunId(e.target.value); }} />
           </label>
           <label className="grid min-w-52 flex-1 gap-1 text-sm">Annotation
-            <input required maxLength={500} disabled={pending} className="rounded border p-2" value={summary}
+            <input required maxLength={500} disabled={pending} className="rounded-md border p-2" value={summary}
               onChange={(e) => { retry.current = null; setSummary(e.target.value); }} />
           </label>
           <button disabled={pending || !summary.trim() || !runId.trim()} type="submit"
-            className="rounded bg-primary px-3 py-2 text-primary-foreground disabled:opacity-50">
+            className="rounded-md bg-primary px-3 py-2 text-primary-foreground disabled:opacity-50">
             Append annotation
           </button>
           <p className="w-full text-xs text-muted-foreground">History is permanent. Use a new annotation to correct an earlier one.</p>
