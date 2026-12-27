@@ -1,5 +1,6 @@
 "use client";
 
+import { ReleaseReport } from "./release-report";
 import { UnavailableBatch, useInstalledTabs } from "./installed-tabs";
 
 import { workspaceRequest } from "./workspace-request";
@@ -80,30 +81,7 @@ const FEATURE_TABS: readonly FeatureTabConfig[] = [
     aliasEndpoint:
       "/api/v2/agentic_human/ast-aware-semantic-conflict-resolver",
     slaHint: ">=85% auto-resolved · deterministic AST diff + mandatory test rerun",
-    defaultPayload: JSON.stringify(
-      {
-        repoSlug: "Planeshiffhter/agentic-human",
-        filePath: "apps/web/lib/r11/catalog.ts",
-        language: "typescript",
-        conflicts: [
-          {
-            symbolName: "importCrypto",
-            kind: "import",
-            oursHash: "1111aaaa",
-            theirsHash: "2222bbbb",
-          },
-          {
-            symbolName: "mergeAstNodes",
-            kind: "disjoint_function",
-            oursHash: "3333cccc",
-            theirsHash: "4444dddd",
-          },
-        ],
-        testsReRunPassed: true,
-      },
-      null,
-      2
-    ),
+    defaultPayload: "",
   },
   {
     id: "R11-F59",
@@ -229,6 +207,7 @@ function InstalledWorkbench({ tabs, initial }: {
   }, []);
 
   useEffect(() => {
+    if (activeTab.id === "R11-F58") return;
     setPayloadText(activeTab.defaultPayload);
     setSuccessMessage(null);
     void loadRecords(activeTab.endpoint);
@@ -371,6 +350,7 @@ function InstalledWorkbench({ tabs, initial }: {
 
         </div>
 
+        {activeTab.id === "R11-F58" ? <ReleaseReport title="Structural merge" endpoint={activeTab.endpoint} instructions="Use scripts/r11-ast-merge.mjs with the common base and two branches. Target the left commit. Named conflicts require a person to resolve them." /> : <>
         <div className="rounded-lg border border-border bg-card p-4">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -479,6 +459,7 @@ function InstalledWorkbench({ tabs, initial }: {
             </ul>
           )}
         </div>
+        </>}
       </div>
     </section>
   );

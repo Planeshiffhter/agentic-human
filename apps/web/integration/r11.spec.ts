@@ -150,6 +150,47 @@ it("uses real credentials, serializes concurrent retries and isolates pooled rea
   expect((await (await api.GET(request("GET"))).json()).items).toEqual([]);
 });
 
+it("checks Structural merge on both routes and rolls back disputed receipts", async () => {
+  const primary = await import("../app/api/v2/r11/ast-merge/route");
+  const alias = await import("../app/api/v2/agentic_human/ast-aware-semantic-conflict-resolver/route");
+  const ledger = "agentic_human_batch12_usage_ledger";
+  const table = "agentic_human_ast_conflict_resolvers_f58";
+
+  const report = {
+    schemaVersion: 1, revision: "a".repeat(40), base: "b".repeat(40), left: "a".repeat(40), right: "c".repeat(40),
+    path: "math.mjs", testDigest: "d".repeat(64), inputs: ["a","b","c"].map(x => x.repeat(64)),
+    conflicts: [] as string[], run: { outcome: "pass", passed: 1, tests: 1, sourceDigest: "e".repeat(64),
+      testDigest: "d".repeat(64) },
+  };
+  const send = (value: unknown = report, key = "release-58", workspace = a) => request("POST", value, workspace, key);
+  expect((await primary.POST(send({ ...report, invalid:true }))).status).toBe(400);
+  expect((await alias.POST(send({ ...report, revision: "d".repeat(40) }))).status).toBe(409);
+  const replies = await Promise.all([primary.POST(send()), alias.POST(send())]);
+  expect(replies.map(r => r.status).sort()).toEqual([200, 201]);
+  const result = await replies[0]!.json();
+  expect(result.record.payload.revision).toEqual(report.revision);
+  expect((await replies[1]!.json()).record.id).toBe(result.record.id);
+  expect((await owner.query("SELECT count(*)::int AS n FROM " + ledger + " WHERE tenant_id=$1 AND feature_id=$2 AND operation='POST'", [a, "R11-F58"])).rows[0].n).toBe(1);
+  expect((await (await alias.GET(request("GET", undefined, b))).json()).records).toEqual([]);
+  const stream = request("GET");
+  stream.headers.set("accept", "text/event-stream");
+  expect(await (await primary.GET(stream)).text()).toContain(result.record.id);
+  expect((await primary.PATCH(request("PATCH", { id: result.record.id, expectedVersion: 1, status: "passed" }))).status).toBe(409);
+  expect((await alias.DELETE(request("DELETE", { id: result.record.id }))).status).toBe(409);
+  expect(result.record.status).toBe("tested");
+  const disputed = { ...report, run: null, conflicts: ["add"] };
+  expect((await alias.POST(send(disputed))).status).toBe(409);
+  expect((await (await primary.POST(send(disputed, "disputed"))).json()).record.status).toBe("review");
+  await owner.query("REVOKE INSERT ON " + ledger + " FROM " + role);
+  try {
+    expect((await alias.POST(send(report, "reverted-58"))).status).toBe(503);
+    expect((await owner.query("SELECT id FROM " + table + " WHERE tenant_id=$1 AND idempotency_key=$2", [a, "reverted-58"])).rows).toEqual([]);
+  } finally { await owner.query("GRANT INSERT ON " + ledger + " TO " + role); }
+  await owner.query("UPDATE member SET role='member' WHERE workspace_id=$1", [a]);
+  try { expect((await primary.POST(send())).status).toBe(403); }
+  finally { await owner.query("UPDATE member SET role='owner' WHERE workspace_id=$1", [a]); }
+});
+
 it("checks Patch race on both routes and rolls back disputed receipts", async () => {
   const primary = await import("../app/api/v2/r11/patch-racing/route");
   const alias = await import("../app/api/v2/agentic_human/speculative-parallel-patch-racing/route");
