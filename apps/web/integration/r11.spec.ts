@@ -150,6 +150,46 @@ it("uses real credentials, serializes concurrent retries and isolates pooled rea
   expect((await (await api.GET(request("GET"))).json()).items).toEqual([]);
 });
 
+it("checks Patch race on both routes and rolls back disputed receipts", async () => {
+  const primary = await import("../app/api/v2/r11/patch-racing/route");
+  const alias = await import("../app/api/v2/agentic_human/speculative-parallel-patch-racing/route");
+  const ledger = "agentic_human_batch9_usage_ledger";
+  const table = "agentic_human_speculative_patch_races_f42";
+
+  const report = {
+    schemaVersion: 1, priority: "P0", revision: "a".repeat(40), base: "a".repeat(40), path: "math.mjs",
+    baseline: { outcome: "fail", passed: 0, tests: 1, testDigest: "e".repeat(64), sourceDigest: "a".repeat(64) },
+    candidates: ["c","b","f"].map(c => ({ commit: c.repeat(40), diffLines: 2, outcome: "pass", passed: 1,
+      tests: 1, testDigest: "e".repeat(64), sourceDigest: c.repeat(64) })),
+  };
+  const send = (value: unknown = report, key = "release-42", workspace = a) => request("POST", value, workspace, key);
+  expect((await primary.POST(send({ ...report, invalid:true }))).status).toBe(400);
+  expect((await alias.POST(send({ ...report, revision: "d".repeat(40) }))).status).toBe(409);
+  const replies = await Promise.all([primary.POST(send()), alias.POST(send())]);
+  expect(replies.map(r => r.status).sort()).toEqual([200, 201]);
+  const result = await replies[0]!.json();
+  expect(result.record.payload.revision).toEqual(report.revision);
+  expect((await replies[1]!.json()).record.id).toBe(result.record.id);
+  expect((await owner.query("SELECT count(*)::int AS n FROM " + ledger + " WHERE tenant_id=$1 AND feature_id=$2 AND operation='POST'", [a, "R11-F42"])).rows[0].n).toBe(1);
+  expect((await (await alias.GET(request("GET", undefined, b))).json()).records).toEqual([]);
+  const stream = request("GET");
+  stream.headers.set("accept", "text/event-stream");
+  expect(await (await primary.GET(stream)).text()).toContain(result.record.id);
+  expect((await primary.PATCH(request("PATCH", { id: result.record.id, expectedVersion: 1, status: "passed" }))).status).toBe(409);
+  expect((await alias.DELETE(request("DELETE", { id: result.record.id }))).status).toBe(409);
+  expect(result.record.payload.winner).toBe("b".repeat(40));
+  const slower = { ...report, candidates: report.candidates.map(c => ({ ...c, diffLines: 4 })) };
+  expect((await alias.POST(send(slower))).status).toBe(409);
+  await owner.query("REVOKE INSERT ON " + ledger + " FROM " + role);
+  try {
+    expect((await alias.POST(send(report, "reverted-42"))).status).toBe(503);
+    expect((await owner.query("SELECT id FROM " + table + " WHERE tenant_id=$1 AND idempotency_key=$2", [a, "reverted-42"])).rows).toEqual([]);
+  } finally { await owner.query("GRANT INSERT ON " + ledger + " TO " + role); }
+  await owner.query("UPDATE member SET role='member' WHERE workspace_id=$1", [a]);
+  try { expect((await primary.POST(send())).status).toBe(403); }
+  finally { await owner.query("UPDATE member SET role='owner' WHERE workspace_id=$1", [a]); }
+});
+
 it("checks CI quality on both routes and rolls back disputed receipts", async () => {
   const primary = await import("../app/api/v2/r11/ci-quality/route");
   const alias = await import("../app/api/v2/agentic_human/automated-contract-load-regression-ci-suite/route");

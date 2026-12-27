@@ -1,5 +1,6 @@
 "use client";
 
+import { ReleaseReport } from "./release-report";
 import { UnavailableBatch, useInstalledTabs } from "./installed-tabs";
 
 import { workspaceRequest } from "./workspace-request";
@@ -37,13 +38,7 @@ const BATCH9_TABS: readonly FeatureTabMeta[] = [
     title: "Speculative Patch Racing",
     endpoint: "/api/v2/r11/patch-racing",
     aliasEndpoint: "/api/v2/agentic_human/speculative-parallel-patch-racing",
-    defaultPayload: {
-      issuePriority: "P0",
-      candidates: [
-        { modelId: "model-a", testsPassed: true, diffLines: 24, durationMs: 3200, patchDigest: "sha256-aaa11111" },
-        { modelId: "model-b", testsPassed: true, diffLines: 14, durationMs: 2900, patchDigest: "sha256-bbb22222" },
-      ],
-    },
+    defaultPayload: {},
   },
   {
     key: "f43",
@@ -142,6 +137,7 @@ function InstalledWorkbench({ tabs, initial }: {
   }, []);
 
   useEffect(() => {
+    if (activeTab.featureId === "R11-F42") return;
     setPayloadText(JSON.stringify(activeTab.defaultPayload, null, 2));
     setSuccessMessage(null);
     void fetchRecords(activeTab.endpoint);
@@ -260,6 +256,7 @@ function InstalledWorkbench({ tabs, initial }: {
           </button>
         ))}
       </nav>
+      {activeTab.featureId === "R11-F42" ? <ReleaseReport title="Patch race" endpoint={activeTab.endpoint} instructions="Use scripts/r11-patch-racing.mjs to test three P0 fixes against the same failing baseline. The smallest passing patch wins. Commit order resolves ties." /> : <>
 
       <div className="rounded-lg border p-4">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -354,6 +351,7 @@ function InstalledWorkbench({ tabs, initial }: {
           </ul>
         )}
       </div>
+      </>}
     </section>
   );
 }
