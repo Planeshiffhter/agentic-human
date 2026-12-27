@@ -107,7 +107,7 @@ var r11WorkspaceTables = [...]string{
 }
 
 func deleteR11Workspace(ctx context.Context, tx pgx.Tx, workspaceID string) error {
-	if _, err := tx.Exec(ctx, "SELECT set_config('r11.workspace_id', $1, true)", workspaceID); err != nil {
+	if _, err := tx.Exec(ctx, "SELECT set_config('r11.workspace_id', $1, true), set_config('r11.teardown', $1, true)", workspaceID); err != nil {
 		return err
 	}
 	var batch pgx.Batch

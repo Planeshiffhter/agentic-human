@@ -260,13 +260,14 @@ describe("Batch 13 Route Handlers (R11-F61..R11-F65)", () => {
     const f62Res = await f62.POST(
       new Request("https://app.test/api/v2/r11/codebase-map", {
         method: "POST",
-        headers: authHeaders("admin-1"),
+        headers: { ...authHeaders("admin-1"), "idempotency-key": "map-1" },
         body: JSON.stringify({
-          repoSlug: "org/legacy-monolith",
-          commitSha: "abcdef1234567",
-          indexerEngine: "hybrid",
-          incrementalHookEnabled: true,
-          hopLatencyMs: 18,
+          repoSlug: "org/legacy-monolith", schemaVersion: 1, expectedVersion: 0,
+          commitSha: "a".repeat(40), indexerEngine: "scip",
+          symbols: [
+            { id: "BillingService.charge", name: "charge", path: "billing.ts", line: 3 },
+            { id: "Ledger.append", name: "append", path: "ledger.ts", line: 2 },
+          ],
           symbolEdges: [
             { fromSymbol: "BillingService.charge", toSymbol: "Ledger.append", relation: "calls" },
           ],

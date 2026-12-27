@@ -2,6 +2,7 @@
 
 import { UnavailableBatch, useInstalledTabs } from "./installed-tabs";
 
+import { CodebaseMap } from "./codebase-map";
 import { workspaceRequest } from "./workspace-request";
 
 import { useCallback, useEffect, useState } from "react";
@@ -55,30 +56,8 @@ const FEATURE_TABS: readonly FeatureTabConfig[] = [
     endpoint: "/api/v2/r11/codebase-map",
     aliasEndpoint:
       "/api/v2/agentic_human/legacy-codebase-archaeological-map-r42-graph-sync",
-    slaHint: "<50ms symbol/call hop · tenant-scoped SCIP/Tree-sitter + Git hook",
-    defaultPayload: JSON.stringify(
-      {
-        repoSlug: "Planeshiffhter/agentic-human",
-        commitSha: "abcdef1234567",
-        indexerEngine: "hybrid",
-        incrementalHookEnabled: true,
-        hopLatencyMs: 14,
-        symbolEdges: [
-          {
-            fromSymbol: "OrderController.checkout",
-            toSymbol: "PaymentGateway.authorize",
-            relation: "calls",
-          },
-          {
-            fromSymbol: "PaymentGateway.authorize",
-            toSymbol: "AuditLedger.append",
-            relation: "calls",
-          },
-        ],
-      },
-      null,
-      2
-    ),
+    slaHint: "Revision-scoped symbols and relationships",
+    defaultPayload: "",
   },
   {
     id: "R11-F63",
@@ -214,7 +193,7 @@ function InstalledWorkbench({ tabs, initial }: {
   useEffect(() => {
     setPayloadText(activeTab.defaultPayload);
     setSuccessMessage(null);
-    void loadRecords(activeTab.endpoint);
+    if (activeTab.id !== "R11-F62") void loadRecords(activeTab.endpoint);
   }, [activeTab, loadRecords]);
 
   async function handleCreate(e: React.FormEvent) {
@@ -313,7 +292,7 @@ function InstalledWorkbench({ tabs, initial }: {
           <h1 className="text-xl font-semibold">
             Batch 13 Production Workbench (R11-F61–R11-F65)
           </h1>
-          <span
+          {activeTab.id !== "R11-F62" && <span
             data-testid="batch13-health-badge"
             className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
               health === "healthy"
@@ -322,7 +301,7 @@ function InstalledWorkbench({ tabs, initial }: {
             }`}
           >
             {health === "healthy" ? "Healthy" : "Degraded"}
-          </span>
+          </span>}
         </div>
         <p className="text-sm text-muted-foreground">
           Authenticated PostgreSQL CRUD for Automated PR Review Remediation, Legacy Codebase Archaeological Map, Adversarial Security Critic, Mutation-Testing Gate, and Deterministic Execution Replay.
@@ -353,6 +332,7 @@ function InstalledWorkbench({ tabs, initial }: {
           </div>
         </div>
 
+        {activeTab.id === "R11-F62" ? <CodebaseMap endpoint={activeTab.endpoint} /> : <>
         <div className="rounded-lg border border-border bg-card p-4">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -460,7 +440,7 @@ function InstalledWorkbench({ tabs, initial }: {
               ))}
             </ul>
           )}
-        </div>
+        </div></>}
       </div>
     </section>
   );

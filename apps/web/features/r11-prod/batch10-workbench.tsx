@@ -16,7 +16,7 @@ interface FeatureTabMeta {
   readonly defaultPayload: Record<string, unknown>;
 }
 
-const SAMPLE_SHA256 = "a".repeat(64);
+import { BuildCache } from "./build-cache";
 
 const BATCH10_TABS: readonly FeatureTabMeta[] = [
   {
@@ -56,13 +56,7 @@ const BATCH10_TABS: readonly FeatureTabMeta[] = [
     title: "Hermetic Build-Cache CAS",
     endpoint: "/api/v2/r11/build-cache",
     aliasEndpoint: "/api/v2/agentic_human/polyglot-hermetic-build-cache-sharing-bazel-cargo-pnpm",
-    defaultPayload: {
-      toolchain: "pnpm",
-      artifactDigest: SAMPLE_SHA256,
-      expectedContentHash: SAMPLE_SHA256,
-      coldBuildMs: 120000,
-      cachedBuildMs: 16000,
-    },
+    defaultPayload: {},
   },
   {
     key: "f49",
@@ -150,7 +144,7 @@ function InstalledWorkbench({ tabs, initial }: {
   useEffect(() => {
     setPayloadText(JSON.stringify(activeTab.defaultPayload, null, 2));
     setSuccessMessage(null);
-    void fetchRecords(activeTab.endpoint);
+    if (activeTab.key !== "f48") void fetchRecords(activeTab.endpoint);
   }, [activeTab, fetchRecords]);
 
   async function handleCreate() {
@@ -230,7 +224,7 @@ function InstalledWorkbench({ tabs, initial }: {
           <h1 className="text-xl font-semibold">
             Batch 10 Production Workbench (R11-F46–R11-F50)
           </h1>
-          <span
+          {activeTab.key !== "f48" && <span
             data-testid="batch10-health-badge"
             className="rounded-full border px-2.5 py-0.5 text-xs font-medium"
           >
@@ -241,7 +235,7 @@ function InstalledWorkbench({ tabs, initial }: {
                 : loadStatus === "loading"
                   ? "Loading"
                   : "Error"}
-          </span>
+          </span>}
         </div>
         <p className="text-sm text-muted-foreground">
           Authenticated PostgreSQL CRUD for DAG Task Decomposer, Ephemeral Preview-Env Mesh,
@@ -266,6 +260,7 @@ function InstalledWorkbench({ tabs, initial }: {
           </button>
         ))}
       </nav>
+      {activeTab.key === "f48" ? <BuildCache endpoint={activeTab.endpoint} /> : <>
 
       <div className="rounded-lg border p-4">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -360,6 +355,7 @@ function InstalledWorkbench({ tabs, initial }: {
           </ul>
         )}
       </div>
+      </>}
     </section>
   );
 }
