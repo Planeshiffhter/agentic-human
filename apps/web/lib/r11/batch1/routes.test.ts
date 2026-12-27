@@ -294,7 +294,7 @@ describe("Batch 1 REST API Positive & Negative Coverage (R11-F01 to R11-F05)", (
     const okF04 = await f04.POST(
       new Request("https://example.com/api/v2/r11/execution-replay", {
         method: "POST",
-        headers: { "x-api-key": "operator-key", "content-type": "application/json" },
+        headers: { "x-api-key": "operator-key", "idempotency-key": "annotation-1", "content-type": "application/json" },
         body: JSON.stringify({
           runId: "run-99",
           stepSummary: "Verified auth guard",
