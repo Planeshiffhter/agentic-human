@@ -374,6 +374,47 @@ it("binds finite proofs to workspaces, rolls back failed accounting and protects
   await owner.query(`UPDATE ${table} SET status='counterexample' WHERE id=$1`, [failure.record.id]);
 });
 
+it("checks Mutation gate on both routes and rolls back disputed receipts", async () => {
+  const primary = await import("../app/api/v2/r11/mutation-gate/route");
+  const alias = await import("../app/api/v2/agentic_human/mutation-testing-edge-case-synthesis-gate/route");
+  const ledger = "agentic_human_batch13_usage_ledger";
+  const table = "agentic_human_mutation_gates_f64";
+
+  const report = {
+    schemaVersion: 1, revision: "a".repeat(40), head: "a".repeat(40), base: "b".repeat(40), path: "math.mjs",
+    baseline: { outcome: "pass", passed: 1, tests: 1, testDigest: "e".repeat(64), sourceDigest: "a".repeat(64) },
+    mutants: [{ line: 2, column: 9, from: "+", to: "-", outcome: "fail", tests: 1, passed: 0,
+      testDigest: "e".repeat(64), sourceDigest: "b".repeat(64) }],
+  };
+  const send = (value: unknown = report, key = "release-64", workspace = a) => request("POST", value, workspace, key);
+  expect((await primary.POST(send({ ...report, invalid:true }))).status).toBe(400);
+  expect((await alias.POST(send({ ...report, revision: "d".repeat(40) }))).status).toBe(409);
+  const replies = await Promise.all([primary.POST(send()), alias.POST(send())]);
+  expect(replies.map(r => r.status).sort()).toEqual([200, 201]);
+  const result = await replies[0]!.json();
+  expect(result.record.payload.revision).toEqual(report.revision);
+  expect((await replies[1]!.json()).record.id).toBe(result.record.id);
+  expect((await owner.query("SELECT count(*)::int AS n FROM " + ledger + " WHERE tenant_id=$1 AND feature_id=$2 AND operation='POST'", [a, "R11-F64"])).rows[0].n).toBe(1);
+  expect((await (await alias.GET(request("GET", undefined, b))).json()).records).toEqual([]);
+  const stream = request("GET");
+  stream.headers.set("accept", "text/event-stream");
+  expect(await (await primary.GET(stream)).text()).toContain(result.record.id);
+  expect((await primary.PATCH(request("PATCH", { id: result.record.id, expectedVersion: 1, status: "passed" }))).status).toBe(409);
+  expect((await alias.DELETE(request("DELETE", { id: result.record.id }))).status).toBe(409);
+  expect(result.record.payload.gatePassed).toBe(true);
+  report.mutants[0]!.outcome = "timeout";
+  expect((await primary.POST(send())).status).toBe(409);
+  expect((await (await alias.POST(send(report, "incomplete"))).json()).record.status).toBe("inconclusive");
+  await owner.query("REVOKE INSERT ON " + ledger + " FROM " + role);
+  try {
+    expect((await alias.POST(send(report, "reverted-64"))).status).toBe(503);
+    expect((await owner.query("SELECT id FROM " + table + " WHERE tenant_id=$1 AND idempotency_key=$2", [a, "reverted-64"])).rows).toEqual([]);
+  } finally { await owner.query("GRANT INSERT ON " + ledger + " TO " + role); }
+  await owner.query("UPDATE member SET role='member' WHERE workspace_id=$1", [a]);
+  try { expect((await primary.POST(send())).status).toBe(403); }
+  finally { await owner.query("UPDATE member SET role='owner' WHERE workspace_id=$1", [a]); }
+});
+
 it("rolls back the task when the ledger fails and conceals driver errors", async () => {
   await owner.query(`REVOKE INSERT ON ${ledger} FROM ${role}`);
   try {

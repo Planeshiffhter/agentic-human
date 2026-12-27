@@ -1,5 +1,6 @@
 "use client";
 
+import { ReleaseReport } from "./release-report";
 import { UnavailableBatch, useInstalledTabs } from "./installed-tabs";
 
 import { CodebaseMap } from "./codebase-map";
@@ -99,18 +100,7 @@ const FEATURE_TABS: readonly FeatureTabConfig[] = [
     aliasEndpoint:
       "/api/v2/agentic_human/mutation-testing-edge-case-synthesis-gate",
     slaHint: ">80% mutation score · diff-scoped mutants + SHA-256 CI report",
-    defaultPayload: JSON.stringify(
-      {
-        repoSlug: "Planeshiffhter/agentic-human",
-        runner: "stryker",
-        diffScopedOnly: true,
-        totalMutants: 120,
-        killedMutants: 108,
-        synthesizedEdgeTests: 9,
-      },
-      null,
-      2
-    ),
+    defaultPayload: "",
   },
   {
     id: "R11-F65",
@@ -191,6 +181,7 @@ function InstalledWorkbench({ tabs, initial }: {
   }, []);
 
   useEffect(() => {
+    if (activeTab.id === "R11-F64") return;
     setPayloadText(activeTab.defaultPayload);
     setSuccessMessage(null);
     if (activeTab.id !== "R11-F62") void loadRecords(activeTab.endpoint);
@@ -292,7 +283,7 @@ function InstalledWorkbench({ tabs, initial }: {
           <h1 className="text-xl font-semibold">
             Batch 13 Production Workbench (R11-F61–R11-F65)
           </h1>
-          {activeTab.id !== "R11-F62" && <span
+          {activeTab.id !== "R11-F62" && activeTab.id !== "R11-F64" && <span
             data-testid="batch13-health-badge"
             className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
               health === "healthy"
@@ -332,7 +323,8 @@ function InstalledWorkbench({ tabs, initial }: {
           </div>
         </div>
 
-        {activeTab.id === "R11-F62" ? <CodebaseMap endpoint={activeTab.endpoint} /> : <>
+        {activeTab.id === "R11-F64" ? <ReleaseReport title="Mutation gate" endpoint={activeTab.endpoint} instructions="Use scripts/r11-mutation-gate.mjs to retest changed operators. A timeout or an untested change blocks approval." /> :
+        activeTab.id === "R11-F62" ? <CodebaseMap endpoint={activeTab.endpoint} /> : <>
         <div className="rounded-lg border border-border bg-card p-4">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
