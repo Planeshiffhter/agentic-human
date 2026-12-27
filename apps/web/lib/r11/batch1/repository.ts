@@ -174,6 +174,34 @@ export class PgBatch1Repository {
     return mapRow(row);
   }
 
+  async lockReplay(tenant: string): Promise<number> {
+    await this.db.query("SELECT pg_advisory_xact_lock(hashtextextended('r11-replay/' || $1::text, 0))", [tenant]);
+    const head = await this.db.query<{ version: number }>(
+      "SELECT version FROM agentic_human_core_f04_state_f04 WHERE tenant_id=$1 ORDER BY version DESC LIMIT 1",
+      [tenant],
+    );
+    return head.rows[0]?.version ?? 0;
+  }
+
+  async replayPage(tenant: string, before: number) {
+    const page = await this.db.query<RawRow & { valid: boolean }>(
+      `SELECT e.*, e.audit_checksum = r11_replay_digest(e)
+               AND e.deleted_at IS NULL AND e.updated_at = e.created_at
+               AND CASE WHEN e.version = 1 THEN e.prev_checksum = 'GENESIS'
+                        ELSE e.prev_checksum = p.audit_checksum END AS valid
+         FROM agentic_human_core_f04_state_f04 e
+         LEFT JOIN agentic_human_core_f04_state_f04 p
+           ON p.tenant_id = e.tenant_id AND p.version = e.version - 1
+        WHERE e.tenant_id = $1 AND e.version < $2::bigint
+        ORDER BY e.version DESC LIMIT 51`,
+      [tenant, before],
+    );
+    if (page.rows.some((row, i) => !row.valid || (i > 0 && row.version !== page.rows[i - 1]!.version - 1))) {
+      return null;
+    }
+    return { items: page.rows.slice(0, 50).map(mapRow), next: page.rows.length > 50 ? page.rows[49]!.version : null };
+  }
+
   async listByTenant(
     feature: Batch1FeatureKey,
     tenantId: string,

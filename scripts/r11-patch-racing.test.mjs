@@ -14,6 +14,11 @@ test("runs three scoped candidate commits against the same pinned failing test",
   assert.equal(new Set(report.candidates.map(c => c.testDigest)).size, 1);
   await assert.rejects(run([...commits.slice(0, 2), revision]), /only the named module/);
   await assert.rejects(run(commits.slice(0, 2)), /Three/);
-  const timed = await trial(suite(repo, revision, path, tests), "while(true){}", 150);
+  const spec = suite(repo, revision, path, tests);
+  // A missing named export fails module linking before a top-level loop can run.
+  // Keep this distinct from a test that genuinely never returns.
+  const unlinked = await trial(spec, "export const unrelated = 0;");
+  assert.equal(unlinked.outcome, "invalid");
+  const timed = await trial(spec, "export function add() { while (true) {} }", 1000);
   assert.equal(timed.outcome, "timeout");
 });

@@ -1,6 +1,10 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Batch13Workbench } from "./batch13-workbench";
+
+vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "tenant-1" }));
+vi.mock("@multica/core/platform", () => ({ getCurrentWsId: () => "tenant-1" }));
 
 describe("Batch13Workbench (R11-F61..F65)", () => {
   afterEach(() => {
@@ -42,7 +46,7 @@ describe("Batch13Workbench (R11-F61..F65)", () => {
       );
     });
 
-    render(<Batch13Workbench />);
+    render(<QueryClientProvider client={new QueryClient()}><Batch13Workbench /></QueryClientProvider>);
 
     expect(
       await screen.findByText(/No records persisted yet for R11-F61/i)
