@@ -13,8 +13,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_finops_velocity_f76 (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (tenant_id, idempotency_key)
 );
-CREATE INDEX IF NOT EXISTS idx_f76_tenant_updated
-  ON agentic_human_finops_velocity_f76 (tenant_id, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS agentic_human_swarm_marketplace_f77 (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -28,8 +26,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_swarm_marketplace_f77 (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (tenant_id, idempotency_key)
 );
-CREATE INDEX IF NOT EXISTS idx_f77_tenant_updated
-  ON agentic_human_swarm_marketplace_f77 (tenant_id, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS agentic_human_oss_bounty_swarms_f78 (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -43,8 +39,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_oss_bounty_swarms_f78 (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (tenant_id, idempotency_key)
 );
-CREATE INDEX IF NOT EXISTS idx_f78_tenant_updated
-  ON agentic_human_oss_bounty_swarms_f78 (tenant_id, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS agentic_human_openweight_economics_f79 (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -58,8 +52,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_openweight_economics_f79 (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (tenant_id, idempotency_key)
 );
-CREATE INDEX IF NOT EXISTS idx_f79_tenant_updated
-  ON agentic_human_openweight_economics_f79 (tenant_id, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS agentic_human_autonomous_nl_exec_f80 (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -73,8 +65,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_autonomous_nl_exec_f80 (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (tenant_id, idempotency_key)
 );
-CREATE INDEX IF NOT EXISTS idx_f80_tenant_updated
-  ON agentic_human_autonomous_nl_exec_f80 (tenant_id, updated_at DESC);
 
 -- Append-only immutable usage ledger for Batch 16
 CREATE TABLE IF NOT EXISTS agentic_human_batch16_usage_ledger (
@@ -88,5 +78,3 @@ CREATE TABLE IF NOT EXISTS agentic_human_batch16_usage_ledger (
   metadata_json JSONB NOT NULL DEFAULT '{}'::jsonb,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-CREATE INDEX IF NOT EXISTS idx_batch16_usage_ledger_tenant
-  ON agentic_human_batch16_usage_ledger (tenant_id, feature_id, created_at DESC);

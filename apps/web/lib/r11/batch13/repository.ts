@@ -61,15 +61,26 @@ export class PgBatch13Repository {
   ): Promise<readonly Batch13RecordRow[]> {
     const table = this.tableFor(featureId);
     const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)));
+    const projection = featureId === "R11-F62" ? "payload_json - 'symbols' - 'symbolEdges' AS payload_json" : "payload_json";
     const result = await this.db.query<RawBatch13Row>(
-      `SELECT id, tenant_id, idempotency_key, status, payload_json, audit_checksum, version, created_at, updated_at
+      `SELECT id, tenant_id, idempotency_key, status, ${projection}, audit_checksum, version, created_at, updated_at
        FROM ${table}
        WHERE tenant_id = $1
+         ${featureId === "R11-F62" ? "AND payload_json ? 'symbols'" : ""}
        ORDER BY updated_at DESC
        LIMIT $2`,
       [tenantId, safeLimit]
     );
     return result.rows.map(mapRow);
+  }
+
+  async graph(tenantId: string, key: string, lock = false) {
+    const result = await this.db.query<RawBatch13Row>(
+      `SELECT id, tenant_id, idempotency_key, status, payload_json, audit_checksum, version, created_at, updated_at
+       FROM agentic_human_codebase_arch_maps_f62
+       WHERE tenant_id = $1 AND idempotency_key = $2
+       LIMIT 1 ${lock ? "FOR UPDATE" : "FOR SHARE"}`, [tenantId, key]);
+    return result.rows[0] ? mapRow(result.rows[0]) : null;
   }
 
   async getById(

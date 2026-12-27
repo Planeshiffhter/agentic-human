@@ -1,0 +1,629 @@
+import * as replay from "../app/api/v2/r11/execution-replay/route";
+import * as replayAlias from "../app/api/v2/agentic_human/agent-execution-replay-audit-trail/route";
+import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import * as cache from "../app/api/v2/r11/build-cache/route";
+import * as cacheAlias from "../app/api/v2/agentic_human/polyglot-hermetic-build-cache-sharing-bazel-cargo-pnpm/route";
+import { Pool } from "pg";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { createBatch1RouteHandlers } from "../lib/r11/batch1/route-factory";
+import { createBatch2RouteHandlers } from "../lib/r11/batch2/route-factory";
+import { createBatch3RouteHandlers } from "../lib/r11/batch3/route-factory";
+import { createBatch4RouteHandlers } from "../lib/r11/batch4/route-factory";
+import { createBatch5RouteHandlers } from "../lib/r11/batch5/route-factory";
+import { createBatch6RouteHandlers } from "../lib/r11/batch6/route-factory";
+import { createBatch7RouteHandlers } from "../lib/r11/batch7/route-factory";
+import { createBatch8RouteHandlers } from "../lib/r11/batch8/route-factory";
+import { createBatch9RouteHandlers } from "../lib/r11/batch9/route-factory";
+import { createBatch10RouteHandlers } from "../lib/r11/batch10/route-factory";
+import { createBatch11RouteHandlers } from "../lib/r11/batch11/route-factory";
+import { createBatch12RouteHandlers } from "../lib/r11/batch12/route-factory";
+import * as graph from "../app/api/v2/r11/codebase-map/route";
+import * as graphAlias from "../app/api/v2/agentic_human/legacy-codebase-archaeological-map-r42-graph-sync/route";
+import { createBatch13RouteHandlers } from "../lib/r11/batch13/route-factory";
+import * as formal from "../app/api/v2/r11/formal-verification/route";
+import * as formalAlias from "../app/api/v2/agentic_human/formal-contract-property-based-verification-node/route";
+import { createBatch14RouteHandlers } from "../lib/r11/batch14/route-factory";
+import { createBatch15Handlers } from "../lib/r11/batch15/route-factory";
+import { createBatch16Handlers } from "../lib/r11/batch16/route-factory";
+import { sha256Hex } from "../lib/r11/crypto";
+import { admitRequest, recordFailure } from "../lib/r11/admission";
+import { GET as health } from "../app/api/v2/r11/health/route";
+
+const url = process.env.R11_INTEGRATION_DATABASE_URL;
+if (!url || !process.env.R11_REDIS_URL) throw new Error("Supply disposable PostgreSQL and Redis test services");
+
+const owner = new Pool({ connectionString: url });
+const role = "r11_" + randomUUID().replaceAll("-", "");
+const password = randomUUID();
+const a = randomUUID();
+const b = randomUUID();
+const user = randomUUID();
+const token = randomUUID();
+const api = createBatch1RouteHandlers("f02");
+const task = { taskTitle: "Build", agentPool: "tests", estimatedUnits: 7 };
+const feature = "agentic_human_core_f02_state_f02";
+const ledger = "agentic_human_core_f02_usage_ledger";
+
+function request(method: string, body?: unknown, workspace = a, key = "run-1") {
+  return new Request("https://app.example.test/api/v2/r11/task-board", {
+    method, headers: { "x-api-key": token, "x-workspace-id": workspace, "idempotency-key": key },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+}
+
+beforeAll(async () => {
+  await owner.query(`CREATE ROLE ${role} LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${password}'`);
+  await owner.query(`GRANT SELECT, UPDATE ON workspace, member TO ${role}`);
+  await owner.query(`GRANT SELECT ON personal_access_token TO ${role}`);
+  const tables = await owner.query<{ relname: string }>(`
+    SELECT c.relname FROM pg_class c JOIN pg_policy p ON p.polrelid = c.oid
+    WHERE c.relnamespace = 'public'::regnamespace AND p.polname = 'r11_workspace'`);
+  for (const { relname } of tables.rows) {
+    if (!/^agentic_human_[a-z0-9_]+$/.test(relname)) throw new Error("Unexpected R11 table");
+    const grants = relname.endsWith("_usage_ledger") ? "SELECT, INSERT" : "SELECT, INSERT, UPDATE, DELETE";
+    await owner.query(`GRANT ${grants} ON ${relname} TO ${role}`);
+  }
+  await owner.query('INSERT INTO "user" (id, name, email) VALUES ($1, $2, $3)', [user, "R11", user + "@example.test"]);
+  for (const id of [a, b]) {
+    await owner.query("INSERT INTO workspace (id, name, slug) VALUES ($1, 'Integration', $2)", [id, id]);
+    await owner.query("INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'owner')", [id, user]);
+  }
+  await owner.query("INSERT INTO personal_access_token (user_id, name, token_hash, token_prefix) VALUES ($1, 'R11', $2, 'test')", [user, sha256Hex(token)]);
+  const app = new URL(url);
+  app.username = role;
+  app.password = password;
+  vi.stubEnv("DATABASE_URL", app.toString());
+  vi.stubEnv("R11_SIGNING_SECRET", randomUUID());
+});
+
+afterAll(async () => {
+  vi.unstubAllEnvs();
+  try {
+    for (const tenant of [a, b]) {
+      const cleanup = await owner.connect();
+      try {
+        await cleanup.query("BEGIN");
+        await cleanup.query("SELECT set_config('r11.teardown', $1, true)", [tenant]);
+        await cleanup.query("DELETE FROM agentic_human_core_f04_state_f04 WHERE tenant_id=$1", [tenant]);
+        await cleanup.query("COMMIT");
+      } finally {
+        cleanup.release(true);
+      }
+    }
+    const remaining = await owner.query<{ relname: string }>(`
+      SELECT c.relname FROM pg_class c JOIN pg_policy p ON p.polrelid = c.oid
+      WHERE c.relnamespace = 'public'::regnamespace AND p.polname = 'r11_workspace'`);
+    for (const { relname: table } of remaining.rows) {
+      if (!/^agentic_human_[a-z0-9_]+$/.test(table)) throw new Error("Unexpected R11 table");
+      await owner.query(`DELETE FROM ${table} WHERE tenant_id IN ($1, $2)`, [a, b]);
+    }
+    await owner.query("DELETE FROM personal_access_token WHERE user_id=$1", [user]);
+    await owner.query("DELETE FROM member WHERE user_id=$1", [user]);
+    await owner.query("DELETE FROM workspace WHERE id IN ($1,$2)", [a, b]);
+    await owner.query('DELETE FROM "user" WHERE id=$1', [user]);
+    await owner.query(`DROP OWNED BY ${role}`);
+    await owner.query(`DROP ROLE ${role}`);
+  } finally {
+    await owner.end();
+  }
+});
+
+it("forces all workspace policies, filters unscoped reads and refuses foreign writes", async () => {
+  const { rows } = await owner.query(`SELECT c.relname FROM pg_class c JOIN pg_policy p ON p.polrelid = c.oid
+    WHERE c.relnamespace = 'public'::regnamespace AND c.relrowsecurity AND c.relforcerowsecurity
+    AND p.polname = 'r11_workspace' AND p.polqual IS NOT NULL AND p.polwithcheck IS NOT NULL`);
+  expect(rows).toHaveLength(96);
+  const client = await owner.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(`INSERT INTO ${ledger} (id, tenant_id, resource_id, units_consumed) VALUES ($1,$2,'test',1)`, [randomUUID(), b]);
+    await client.query(`SET LOCAL ROLE ${role}`);
+    expect((await client.query(`SELECT * FROM ${ledger}`)).rows).toHaveLength(0);
+    await client.query("SELECT set_config('r11.workspace_id',$1,true)", [a]);
+    expect((await client.query(`SELECT * FROM ${ledger}`)).rows).toHaveLength(0);
+    await expect(client.query(`INSERT INTO ${ledger} (id, tenant_id, resource_id, units_consumed) VALUES ($1,$2,'test',1)`, [randomUUID(), b])).rejects.toMatchObject({ code: "42501" });
+  } finally {
+    await client.query("ROLLBACK");
+    client.release();
+  }
+});
+
+it("uses real credentials, serializes concurrent retries and isolates pooled reads", async () => {
+  expect((await health()).status).toBe(200);
+  expect((await api.GET(request("GET", undefined, randomUUID()))).status).toBe(401);
+  expect((await api.GET(new Request("https://app.example.test/", { headers: { "x-api-key": token } }))).status).toBe(401);
+  expect((await api.POST(request("POST", {}))).status).toBe(400);
+  const results = await Promise.all([api.POST(request("POST", task)), api.POST(request("POST", task))]);
+  expect(results.map(r => r.status).sort()).toEqual([200, 201]);
+  const { item } = await results[0]!.json();
+  expect((await results[1]!.json()).item.id).toBe(item.id);
+  expect((await owner.query(`SELECT units_consumed FROM ${ledger} WHERE tenant_id=$1`, [a])).rows).toEqual([{ units_consumed: 7 }]);
+  expect((await (await api.GET(request("GET", undefined, b))).json()).items).toEqual([]);
+  const patch = { id: item.id, expectedVersion: 1, status: "completed" };
+  expect((await api.PATCH(request("PATCH", patch))).status).toBe(200);
+  expect((await api.PATCH(request("PATCH", patch))).status).toBe(409);
+  expect((await api.DELETE(request("DELETE", { id: item.id }))).status).toBe(200);
+  expect((await (await api.GET(request("GET"))).json()).items).toEqual([]);
+});
+
+it("checks Patch race on both routes and rolls back disputed receipts", async () => {
+  const primary = await import("../app/api/v2/r11/patch-racing/route");
+  const alias = await import("../app/api/v2/agentic_human/speculative-parallel-patch-racing/route");
+  const ledger = "agentic_human_batch9_usage_ledger";
+  const table = "agentic_human_speculative_patch_races_f42";
+
+  const report = {
+    schemaVersion: 1, priority: "P0", revision: "a".repeat(40), base: "a".repeat(40), path: "math.mjs",
+    baseline: { outcome: "fail", passed: 0, tests: 1, testDigest: "e".repeat(64), sourceDigest: "a".repeat(64) },
+    candidates: ["c","b","f"].map(c => ({ commit: c.repeat(40), diffLines: 2, outcome: "pass", passed: 1,
+      tests: 1, testDigest: "e".repeat(64), sourceDigest: c.repeat(64) })),
+  };
+  const send = (value: unknown = report, key = "release-42", workspace = a) => request("POST", value, workspace, key);
+  expect((await primary.POST(send({ ...report, invalid:true }))).status).toBe(400);
+  expect((await alias.POST(send({ ...report, revision: "d".repeat(40) }))).status).toBe(409);
+  const replies = await Promise.all([primary.POST(send()), alias.POST(send())]);
+  expect(replies.map(r => r.status).sort()).toEqual([200, 201]);
+  const result = await replies[0]!.json();
+  expect(result.record.payload.revision).toEqual(report.revision);
+  expect((await replies[1]!.json()).record.id).toBe(result.record.id);
+  expect((await owner.query("SELECT count(*)::int AS n FROM " + ledger + " WHERE tenant_id=$1 AND feature_id=$2 AND operation='POST'", [a, "R11-F42"])).rows[0].n).toBe(1);
+  expect((await (await alias.GET(request("GET", undefined, b))).json()).records).toEqual([]);
+  const stream = request("GET");
+  stream.headers.set("accept", "text/event-stream");
+  expect(await (await primary.GET(stream)).text()).toContain(result.record.id);
+  expect((await primary.PATCH(request("PATCH", { id: result.record.id, expectedVersion: 1, status: "passed" }))).status).toBe(409);
+  expect((await alias.DELETE(request("DELETE", { id: result.record.id }))).status).toBe(409);
+  expect(result.record.payload.winner).toBe("b".repeat(40));
+  const slower = { ...report, candidates: report.candidates.map(c => ({ ...c, diffLines: 4 })) };
+  expect((await alias.POST(send(slower))).status).toBe(409);
+  await owner.query("REVOKE INSERT ON " + ledger + " FROM " + role);
+  try {
+    expect((await alias.POST(send(report, "reverted-42"))).status).toBe(503);
+    expect((await owner.query("SELECT id FROM " + table + " WHERE tenant_id=$1 AND idempotency_key=$2", [a, "reverted-42"])).rows).toEqual([]);
+  } finally { await owner.query("GRANT INSERT ON " + ledger + " TO " + role); }
+  await owner.query("UPDATE member SET role='member' WHERE workspace_id=$1", [a]);
+  try { expect((await primary.POST(send())).status).toBe(403); }
+  finally { await owner.query("UPDATE member SET role='owner' WHERE workspace_id=$1", [a]); }
+});
+
+it("checks CI quality on both routes and rolls back disputed receipts", async () => {
+  const primary = await import("../app/api/v2/r11/ci-quality/route");
+  const alias = await import("../app/api/v2/agentic_human/automated-contract-load-regression-ci-suite/route");
+  const ledger = "agentic_human_batch3_usage_ledger";
+  const table = "agentic_human_ci_quality_snapshots_f15";
+
+  const report = {
+  schemaVersion: 1, revision: "a".repeat(40), suiteName: "ci",
+  baselineSchema: { id: "string" }, candidateSchema: { id: "string" },
+  ci: { revision: "a".repeat(40), durationMs: 500, timedOut: false, tests: ["passed"], foreignReads: Array(10).fill(403) },
+  load: { revision: "a".repeat(40), samples: Array.from({length: 20}, () => ({ ms: 250, status: 200 })) }
+};
+  const send = (value: unknown = report, key = "release-15", workspace = a) => request("POST", value, workspace, key);
+  expect((await primary.POST(send({ ...report, invalid:true }))).status).toBe(400);
+  expect((await alias.POST(send({ ...report, revision: "d".repeat(40) }))).status).toBe(409);
+  const replies = await Promise.all([primary.POST(send()), alias.POST(send())]);
+  expect(replies.map(r => r.status).sort()).toEqual([200, 201]);
+  const result = await replies[0]!.json();
+  expect(result.record.payload.revision).toEqual(report.revision);
+  expect((await replies[1]!.json()).record.id).toBe(result.record.id);
+  expect((await owner.query("SELECT count(*)::int AS n FROM " + ledger + " WHERE tenant_id=$1 AND feature_id=$2 AND operation='POST'", [a, "R11-F15"])).rows[0].n).toBe(1);
+  expect((await (await alias.GET(request("GET", undefined, b))).json()).records).toEqual([]);
+  const stream = request("GET");
+  stream.headers.set("accept", "text/event-stream");
+  expect(await (await primary.GET(stream)).text()).toContain(result.record.id);
+  expect((await primary.PATCH(request("PATCH", { id: result.record.id, expectedVersion: 1, status: "passed" }))).status).toBe(409);
+  expect((await alias.DELETE(request("DELETE", { id: result.record.id }))).status).toBe(409);
+  expect(result.record.status).toBe("passed");
+  const foreignReads = [];
+  for (let i = 0; i < 10; i++) {
+    foreignReads.push((await primary.GET(request("GET", undefined, randomUUID()))).status);
+  }
+  expect(new Set(foreignReads)).toEqual(new Set([401]));
+  const samples = [];
+  for (let i = 0; i < 20; i++) {
+    const start = performance.now();
+    const response = await alias.GET(request("GET"));
+    expect(response.status).toBe(200);
+    samples.push({ ms: performance.now() - start, status: response.status });
+  }
+  const measured = await primary.POST(send({ ...report, load: { ...report.load, samples },
+    ci: { ...report.ci, foreignReads } }, "measured"));
+  const measuredGate = (await measured.json()).record.payload;
+  expect(measuredGate.p95Ms).toBe(samples.map(s => s.ms).sort((a,b) => a-b)[18]);
+  expect(measuredGate.gatePassed).toBe(measuredGate.p95Ms <= 250);
+  console.info("Quality gate measured p95 in ms", measuredGate.p95Ms);
+  const late = { ...report, ci: { ...report.ci, timedOut: true } };
+  expect((await alias.POST(send(late))).status).toBe(409);
+  expect((await (await primary.POST(send(late, "timeout"))).json()).record.status).toBe("timeout");
+  await owner.query("REVOKE INSERT ON " + ledger + " FROM " + role);
+  try {
+    expect((await alias.POST(send(report, "reverted-15"))).status).toBe(503);
+    expect((await owner.query("SELECT id FROM " + table + " WHERE tenant_id=$1 AND idempotency_key=$2", [a, "reverted-15"])).rows).toEqual([]);
+  } finally { await owner.query("GRANT INSERT ON " + ledger + " TO " + role); }
+  await owner.query("UPDATE member SET role='member' WHERE workspace_id=$1", [a]);
+  try { expect((await primary.POST(send())).status).toBe(403); }
+  finally { await owner.query("UPDATE member SET role='owner' WHERE workspace_id=$1", [a]); }
+});
+
+it("binds finite proofs to workspaces, rolls back failed accounting and protects the persisted verdict", async () => {
+  const contract = {
+    schemaVersion: 1, repoSlug: "acme/ledger", prNumber: 5, revision: "d".repeat(40),
+    variables: [{ name: "x", min: -10, max: 10 }],
+    invariants: [{ name: "square", left: ["x", "x", "*"], relation: ">=", right: [0] }],
+  };
+  const submit = (key: string, change = {}) => request("POST", { ...contract, ...change }, a, key);
+  expect((await formal.POST(submit("fake", { invariantViolations: 0 }))).status).toBe(400);
+  expect((await formal.POST(submit("large", { more: "x".repeat(33000) }))).status).toBe(413);
+  const responses = await Promise.all([formal.POST(submit("proof")), formalAlias.POST(submit("proof"))]);
+  expect(responses.map(r => r.status).sort()).toEqual([200, 201]);
+  const { record } = await responses[0]!.json();
+  expect((await responses[1]!.json()).record).toEqual(record);
+  expect(record.payloadJson.proofArtifactSha256).toMatch(/^[a-f0-9]{64}$/);
+  expect((await formal.POST(submit("proof", { prNumber: 7 }))).status).toBe(409);
+  expect((await owner.query("SELECT sum(units)::int AS n FROM agentic_human_batch14_usage_ledger WHERE tenant_id=$1 AND feature_id='R11-F66'", [a])).rows[0].n).toBe(1);
+  expect((await (await formalAlias.GET(request("GET", undefined, b))).json()).records).toEqual([]);
+  expect((await formal.PATCH(request("PATCH", { id: record.id, expectedVersion: 1, status: "completed" }))).status).toBe(405);
+  expect((await formalAlias.DELETE(request("DELETE", { id: record.id }))).status).toBe(405);
+  const stream = request("GET");
+  stream.headers.set("accept", "text/event-stream");
+  expect(await (await formalAlias.GET(stream)).text()).toContain(record.id);
+  const limited = await (await formal.POST(submit("limited", { maxCases: 1 }))).json();
+  expect(limited.record.payloadJson).toMatchObject({ verdict: "case_limit", proofArtifactSha256: null });
+  const failure = await (await formalAlias.POST(submit("failure", {
+    invariants: [{ name: "sign", left: ["x"], relation: ">=", right: [0] }],
+  }))).json();
+  expect(failure.record.payloadJson.counterexample.input).toEqual({ x: -10 });
+  const table = "agentic_human_formal_verifications_f66";
+  await owner.query(`REVOKE INSERT ON agentic_human_batch14_usage_ledger FROM ${role}`);
+  try {
+    expect((await formal.POST(submit("rollback"))).status).toBe(503);
+    expect((await owner.query(`SELECT 1 FROM ${table} WHERE tenant_id=$1 AND idempotency_key='rollback'`, [a])).rowCount).toBe(0);
+  } finally {
+    await owner.query(`GRANT INSERT ON agentic_human_batch14_usage_ledger TO ${role}`);
+  }
+  await owner.query(`UPDATE ${table} SET status='proved' WHERE id=$1`, [failure.record.id]);
+  expect((await formal.GET(request("GET"))).status).toBe(409);
+  await owner.query(`UPDATE ${table} SET status='counterexample' WHERE id=$1`, [failure.record.id]);
+});
+
+it("checks Mutation gate on both routes and rolls back disputed receipts", async () => {
+  const primary = await import("../app/api/v2/r11/mutation-gate/route");
+  const alias = await import("../app/api/v2/agentic_human/mutation-testing-edge-case-synthesis-gate/route");
+  const ledger = "agentic_human_batch13_usage_ledger";
+  const table = "agentic_human_mutation_gates_f64";
+
+  const report = {
+    schemaVersion: 1, revision: "a".repeat(40), head: "a".repeat(40), base: "b".repeat(40), path: "math.mjs",
+    baseline: { outcome: "pass", passed: 1, tests: 1, testDigest: "e".repeat(64), sourceDigest: "a".repeat(64) },
+    mutants: [{ line: 2, column: 9, from: "+", to: "-", outcome: "fail", tests: 1, passed: 0,
+      testDigest: "e".repeat(64), sourceDigest: "b".repeat(64) }],
+  };
+  const send = (value: unknown = report, key = "release-64", workspace = a) => request("POST", value, workspace, key);
+  expect((await primary.POST(send({ ...report, invalid:true }))).status).toBe(400);
+  expect((await alias.POST(send({ ...report, revision: "d".repeat(40) }))).status).toBe(409);
+  const replies = await Promise.all([primary.POST(send()), alias.POST(send())]);
+  expect(replies.map(r => r.status).sort()).toEqual([200, 201]);
+  const result = await replies[0]!.json();
+  expect(result.record.payload.revision).toEqual(report.revision);
+  expect((await replies[1]!.json()).record.id).toBe(result.record.id);
+  expect((await owner.query("SELECT count(*)::int AS n FROM " + ledger + " WHERE tenant_id=$1 AND feature_id=$2 AND operation='POST'", [a, "R11-F64"])).rows[0].n).toBe(1);
+  expect((await (await alias.GET(request("GET", undefined, b))).json()).records).toEqual([]);
+  const stream = request("GET");
+  stream.headers.set("accept", "text/event-stream");
+  expect(await (await primary.GET(stream)).text()).toContain(result.record.id);
+  expect((await primary.PATCH(request("PATCH", { id: result.record.id, expectedVersion: 1, status: "passed" }))).status).toBe(409);
+  expect((await alias.DELETE(request("DELETE", { id: result.record.id }))).status).toBe(409);
+  expect(result.record.payload.gatePassed).toBe(true);
+  report.mutants[0]!.outcome = "timeout";
+  expect((await primary.POST(send())).status).toBe(409);
+  expect((await (await alias.POST(send(report, "incomplete"))).json()).record.status).toBe("inconclusive");
+  await owner.query("REVOKE INSERT ON " + ledger + " FROM " + role);
+  try {
+    expect((await alias.POST(send(report, "reverted-64"))).status).toBe(503);
+    expect((await owner.query("SELECT id FROM " + table + " WHERE tenant_id=$1 AND idempotency_key=$2", [a, "reverted-64"])).rows).toEqual([]);
+  } finally { await owner.query("GRANT INSERT ON " + ledger + " TO " + role); }
+  await owner.query("UPDATE member SET role='member' WHERE workspace_id=$1", [a]);
+  try { expect((await primary.POST(send())).status).toBe(403); }
+  finally { await owner.query("UPDATE member SET role='owner' WHERE workspace_id=$1", [a]); }
+});
+
+it("rolls back the task when the ledger fails and conceals driver errors", async () => {
+  await owner.query(`REVOKE INSERT ON ${ledger} FROM ${role}`);
+  try {
+    const result = await api.POST(request("POST", task, b, "atomic"));
+    expect(result.status).toBe(503);
+    expect(await result.json()).toEqual({ error: { code: "SERVICE_UNAVAILABLE" } });
+    expect((await owner.query(`SELECT * FROM ${feature} WHERE tenant_id=$1`, [b])).rowCount).toBe(0);
+  } finally {
+    await owner.query(`GRANT INSERT ON ${ledger} TO ${role}`);
+  }
+});
+
+const cacheTable = "agentic_human_hermetic_build_caches_f48";
+const usageTable = "agentic_human_batch10_usage_ledger";
+const bytes = Buffer.from([0, 255, 192, 80, 49]);
+const address = {
+  toolchain: "cargo", toolchainVersion: "1.88", target: "linux-x86_64",
+  inputDigest: sha256Hex("Cargo.lock and inputs"), expectedContentHash: sha256Hex(bytes),
+};
+const upload = { ...address, artifactBase64: bytes.toString("base64") };
+function download(workspace = a, changes = {}, route = cacheAlias) {
+  return route.GET(new Request("https://app.example.test/api/v2/r11/build-cache?" +
+    new URLSearchParams({ ...address, ...changes }), { headers: request("GET", undefined, workspace).headers }));
+}
+
+it("verifies actual cache bytes across both routes and rejects foreign, stale or corrupted artifacts", async () => {
+  const write = (key: string, changes = {}) => cache.POST(request("POST", { ...upload, ...changes }, a, key));
+  expect((await write("wrong", { artifactBase64: "YWJj" })).status).toBe(400);
+  expect((await write("junk", { coldBuildMs: 1 })).status).toBe(400);
+  expect((await write("")).status).toBe(400);
+  expect((await write("huge", { artifactBase64: "A".repeat(5600000) })).status).toBe(413);
+  const responses = await Promise.all([
+    write("first"), cacheAlias.POST(request("POST", upload, a, "first")), write("second"),
+  ]);
+  expect(responses.map(r => r.status).sort()).toEqual([200, 200, 201]);
+  const results = await Promise.all(responses.map(r => r.json()));
+  const id = results[0].record.id;
+  for (const result of results) {
+    expect(result.record.id).toBe(id);
+    expect(JSON.stringify(result)).not.toContain("artifactBase64");
+  }
+  expect((await write("second", { target: "new" })).status).toBe(409);
+  expect((await owner.query(`SELECT count(*)::int AS n, sum(units_consumed)::int AS units FROM ${usageTable}
+    WHERE tenant_id=$1 AND feature_id='R11-F48'`, [a])).rows).toEqual([{ n: 3, units: 1 }]);
+  // Old metadata-only records must never be offered for download.
+  await owner.query(`INSERT INTO ${cacheTable} (tenant_id, idempotency_key, status, audit_checksum)
+    VALUES ($1, 'legacy', 'cache_cold', 'legacy')`, [a]);
+  const list = await (await cacheAlias.GET(request("GET"))).json();
+  await owner.query(`DELETE FROM ${cacheTable} WHERE tenant_id=$1 AND idempotency_key='legacy'`, [a]);
+  expect(list.records).toHaveLength(1);
+  expect(JSON.stringify(list)).not.toContain("artifactBase64");
+  expect((await (await cache.GET(request("GET", undefined, b))).json()).records).toEqual([]);
+  const events = request("GET");
+  events.headers.set("accept", "text/event-stream");
+  const stream = await (await cache.GET(events)).text();
+  expect(stream).toContain(id);
+  expect(stream).not.toContain("artifactBase64");
+  expect((await download(b)).status).toBe(404);
+  for (const changes of [{ toolchainVersion: "1.89" }, { toolchain: "bazel" }, { inputDigest: sha256Hex("other") },
+    { target: "arm64" }, { expectedContentHash: sha256Hex("wrong") }]) {
+    expect((await download(a, changes)).status).toBe(404);
+  }
+  const hit = await download();
+  expect(hit.status).toBe(200);
+  expect(hit.headers.get("cache-control")).toBe("no-store");
+  expect(Buffer.from(await hit.arrayBuffer())).toEqual(bytes);
+  const invalidate = { id, status: "invalidated", expectedVersion: 1 };
+  expect((await cache.PATCH(request("PATCH", { ...invalidate, payloadPatch: { size: 42 } }))).status).toBe(400);
+  const changed = await cacheAlias.PATCH(request("PATCH", invalidate));
+  expect(changed.status).toBe(200);
+  expect(await changed.text()).not.toContain("artifactBase64");
+  expect((await download()).status).toBe(404);
+  expect((await cache.PATCH(request("PATCH", invalidate))).status).toBe(409);
+  expect((await cache.DELETE(request("DELETE", { id, expectedVersion: 1 }))).status).toBe(409);
+  expect((await cache.PATCH(request("PATCH", { id, status: "verified", expectedVersion: 2 }))).status).toBe(200);
+  expect((await download(a, {}, cache)).status).toBe(200);
+  await owner.query(`UPDATE ${cacheTable} SET payload_json=jsonb_set(payload_json, '{artifactBase64}', '"YWJj"') WHERE id=$1`, [id]);
+  expect((await download()).status).toBe(409);
+  expect((await write("another")).status).toBe(409);
+  expect((await cacheAlias.DELETE(request("DELETE", { id, expectedVersion: 3 }))).status).toBe(200);
+  expect((await download()).status).toBe(404);
+  expect((await write("second")).status).toBe(409);
+  expect((await owner.query(`SELECT 1 FROM ${cacheTable} WHERE tenant_id=$1`, [a])).rowCount).toBe(0);
+});
+
+it("rolls back cache writes and fails closed when accounting or access is unavailable", async () => {
+  await owner.query(`REVOKE INSERT ON ${usageTable} FROM ${role}`);
+  try {
+    expect((await cacheAlias.POST(request("POST", upload, b, "rollback"))).status).toBe(503);
+    expect((await owner.query(`SELECT 1 FROM ${cacheTable} WHERE tenant_id=$1`, [b])).rowCount).toBe(0);
+  } finally {
+    await owner.query(`GRANT INSERT ON ${usageTable} TO ${role}`);
+  }
+  expect((await cache.POST(request("POST", upload, b, "rollback"))).status).toBe(201);
+  try {
+    await owner.query("UPDATE member SET role='member' WHERE workspace_id=$1 AND user_id=$2", [b, user]);
+    expect((await cache.POST(request("POST", upload, b))).status).toBe(403);
+    expect((await download(b)).status).toBe(200);
+    await owner.query("DELETE FROM member WHERE workspace_id=$1 AND user_id=$2", [b, user]);
+    expect((await download(b)).status).toBe(401);
+  } finally {
+    await owner.query("DELETE FROM member WHERE workspace_id=$1 AND user_id=$2", [b, user]);
+    await owner.query("INSERT INTO member (workspace_id, user_id, role) VALUES ($1,$2,'owner')", [b, user]);
+  }
+});
+
+it("restores the pnpm workspace catalog build byte for byte and measures its hot path", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "r11-cache-"));
+  try {
+    const source = "lib/r11/catalog.ts";
+    const version = execFileSync("tsc6", ["--version"], { encoding: "utf8" }).trim().split(" ").at(-1);
+    const args = ["--ignoreConfig", "--target", "es2022", "--skipLibCheck", "--strict", "--outDir", directory, source];
+    const start = performance.now();
+    execFileSync("tsc6", args, { timeout: 15000 });
+    const artifact = readFileSync(join(directory, "catalog.js"));
+    const cold = performance.now() - start;
+    const locator = {
+      toolchain: "pnpm", toolchainVersion: "tsc-" + version, target: "es2022",
+      inputDigest: sha256Hex(readFileSync(source)), expectedContentHash: sha256Hex(artifact),
+    };
+    expect((await cache.POST(request("POST", { ...locator, artifactBase64: artifact.toString("base64") }, a, "catalog"))).status).toBe(201);
+    const timings = [];
+    for (let sample = 0; sample < 10; sample++) {
+      const before = performance.now();
+      const response = await download(a, locator);
+      const restored = Buffer.from(await response.arrayBuffer());
+      const hash = sha256Hex(restored);
+      timings.push(performance.now() - before);
+      expect(response.status).toBe(200);
+      expect(hash).toBe(locator.expectedContentHash);
+      expect(restored.equals(artifact)).toBe(true);
+    }
+    const median = timings.sort((x, y) => x - y)[5]!;
+    console.info("R11-F48 local catalog build", { version, bytes: artifact.length, cold, median,
+      savingPercent: (1 - median / cold) * 100 });
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it("shares admission and failures across requests without blocking another workspace", async () => {
+  const scope = "r11:{" + randomUUID() + ":test}";
+  const results = await Promise.all(Array.from({ length: 61 }, () => admitRequest(scope)));
+  expect(results.filter(status => status === 200)).toHaveLength(60);
+  expect(results).toContain(429);
+  await Promise.all(Array.from({ length: 5 }, () => recordFailure(scope)));
+  expect(await admitRequest(scope)).toBe(503);
+  expect(await admitRequest("r11:{" + randomUUID() + ":test}")).toBe(200);
+});
+
+it("atomically replaces a symbol index and rejects stale or foreign graph reads", async () => {
+  const repoSlug = "org/repo";
+  const make = (commitSha: string, name: string, expectedVersion: number) => ({
+    schemaVersion: 1, expectedVersion, repoSlug, commitSha, indexerEngine: "typescript",
+    symbols: [
+      { id: "a.ts:1:12", name: "charge", path: "a.ts", line: 1 },
+      { id: "b.ts:2:7", name, path: "b.ts", line: 2 },
+    ],
+    symbolEdges: [{ fromSymbol: "a.ts:1:12", toSymbol: "b.ts:2:7", relation: "calls" }],
+  });
+  const before = make("1".repeat(40), "save", 0);
+  const next = make("2".repeat(40), "persist", 1);
+  const query = (commitSha: string, symbol: string, tenant = a) => graphAlias.GET(new Request(
+    "https://app.example.test/api/v2/r11/codebase-map?" + new URLSearchParams({ repoSlug, commitSha, symbol }),
+    { headers: request("GET", undefined, tenant).headers }));
+  expect((await graph.POST(request("POST", { ...before, symbols: [] }))).status).toBe(400);
+  expect((await graph.POST(request("POST", { ...before, hopLatencyMs: 0 }))).status).toBe(400);
+  const concurrent = await Promise.all([graph.POST(request("POST", before)), graphAlias.POST(request("POST", before))]);
+  expect(concurrent.map(r => r.status).sort()).toEqual([200, 201]);
+  expect((await query(before.commitSha, "save", b)).status).toBe(404);
+  expect((await query(before.commitSha, "save")).status).toBe(200);
+  expect((await graph.POST(request("POST", next))).status).toBe(409);
+  await owner.query(`REVOKE INSERT ON agentic_human_batch13_usage_ledger FROM ${role}`);
+  try {
+    expect((await graph.POST(request("POST", next, a, "second"))).status).toBe(503);
+  } finally {
+    await owner.query(`GRANT INSERT ON agentic_human_batch13_usage_ledger TO ${role}`);
+  }
+  expect((await query(before.commitSha, "save")).status).toBe(200);
+  const update = await graphAlias.POST(request("POST", next, a, "second"));
+  expect((await update.json()).record.version).toBe(2);
+  expect((await graph.POST(request("POST", next, a, "second"))).status).toBe(200);
+  expect((await graph.POST(request("POST", before, a, "stale"))).status).toBe(409);
+  expect((await query(before.commitSha, "save")).status).toBe(404);
+  expect((await query(next.commitSha, "save")).status).toBe(404);
+  const samples = [];
+  for (let i = 0; i < 20; i++) {
+    const data = await (await query(next.commitSha, "charge")).json();
+    expect(data.neighbors[0].name).toBe("persist");
+    expect(data.edges).toEqual(next.symbolEdges);
+    samples.push(data.hopLatencyMs);
+  }
+  console.info("R11-F62 p95 hop ms", samples.sort((x, y) => x - y)[18]);
+  const list = await (await graph.GET(request("GET"))).json();
+  expect(list.records).toHaveLength(1);
+  expect(list.records[0].payloadJson.symbols).toBeUndefined();
+  expect((await graph.DELETE(request("DELETE"))).status).toBe(405);
+  const usage = await owner.query("SELECT sum(units)::int AS units FROM agentic_human_batch13_usage_ledger WHERE tenant_id=$1 AND feature_id='R11-F62'", [a]);
+  expect(usage.rows[0].units).toBe(2);
+});
+
+it("uses the HTTP retry key in batch 16 and charges just once per distinct create", async () => {
+  const handlers = createBatch16Handlers("R11-F76");
+  const body = {
+    orgSlug: "r11-test", periodLabel: "2026-12",
+    mergedPrCount: 20, revertedPrCount: 2, totalSpendUsd: 11,
+  };
+  const submit = (key: string) => handlers.POST(request("POST", body, a, key));
+  expect((await submit("invoice-A")).status).toBe(201);
+  expect((await submit("invoice-A")).status).toBe(200);
+  expect((await submit("invoice-B")).status).toBe(201);
+  const rows = await owner.query(
+    "SELECT units FROM agentic_human_batch16_usage_ledger WHERE tenant_id=$1 ORDER BY units", [a],
+  );
+  expect(rows.rows.map(row => row.units)).toEqual([0, 1, 1]);
+});
+
+it("denies writes as soon as a membership is revoked", async () => {
+  await owner.query("DELETE FROM member WHERE user_id=$1 AND workspace_id=$2", [user, b]);
+  try {
+    expect((await api.POST(request("POST", task, b, "denied"))).status).toBe(401);
+    expect((await owner.query(`SELECT * FROM ${feature} WHERE tenant_id=$1`, [b])).rowCount).toBe(0);
+  } finally {
+    await owner.query("INSERT INTO member (workspace_id,user_id,role) VALUES ($1,$2,'owner')", [b,user]);
+  }
+});
+
+it("reads a real workspace through every batch and rejects a foreign workspace", async () => {
+  const handlers = [
+    createBatch1RouteHandlers("f01"),
+    createBatch2RouteHandlers("f06"),
+    createBatch3RouteHandlers("f11"),
+    createBatch4RouteHandlers("f16"),
+    createBatch5RouteHandlers("f21"),
+    createBatch6RouteHandlers("f26"),
+    createBatch7RouteHandlers("f31"),
+    createBatch8RouteHandlers("f36"),
+    createBatch9RouteHandlers("f41"),
+    createBatch10RouteHandlers("f46"),
+    createBatch11RouteHandlers("f51"),
+    createBatch12RouteHandlers("R11-F56"),
+    createBatch13RouteHandlers("R11-F61"),
+    createBatch14RouteHandlers("R11-F66"),
+    createBatch15Handlers("R11-F71"),
+    createBatch16Handlers("R11-F76"),
+  ];
+  for (const [index, handler] of handlers.entries()) {
+    const response = await handler.GET(request("GET"));
+    expect(response.status, "batch " + (index + 1)).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    const denied = await handler.GET(request("GET", undefined, randomUUID()));
+    expect([401, 403], "batch " + (index + 1)).toContain(denied.status);
+  }
+});
+
+it("serializes replay appends across both route names and rejects forged, stale or rewritten events", async () => {
+  const body = { runId: "test-run", schemaVersion: 1, stepSummary: "Inspect receipt", expectedVersion: 0 };
+  const note = (payload: unknown, key: string) => request("POST", payload, a, key);
+  expect((await replay.POST(note({ ...body, prevChecksum: "GENESIS" }, "new"))).status).toBe(400);
+  expect((await replay.POST(note({ ...body, kind: "daemon" }, "new"))).status).toBe(400);
+  expect((await replayAlias.POST(note({ ...body, schemaVersion: 2 }, "new"))).status).toBe(400);
+  const results = await Promise.all([replay.POST(note(body, "new")), replayAlias.POST(note(body, "new"))]);
+  expect(results.map((response) => response.status).sort()).toEqual([200, 201]);
+  expect((await replay.POST(note({ ...body, stepSummary: "changed" }, "new"))).status).toBe(409);
+  expect((await replayAlias.POST(note(body, "stale"))).status).toBe(409);
+  const parallel = await Promise.all([replay, replayAlias].map((handler, index) =>
+    handler.POST(note({ runId: body.runId, stepSummary: "note " + index }, "event-" + index))));
+  expect(parallel.map((response) => response.status)).toEqual([201, 201]);
+  const { items } = await (await replayAlias.GET(request("GET"))).json();
+  expect(items).toHaveLength(3);
+  expect(items.map((event: { version: number }) => event.version)).toEqual([3, 2, 1]);
+  expect(items[2].prevChecksum).toBe("GENESIS");
+  expect(items[1].prevChecksum).toBe(items[2].auditChecksum);
+  expect(items[0].prevChecksum).toBe(items[1].auditChecksum);
+  expect(items[0].auditChecksum).toMatch(/^[a-f0-9]{64}$/);
+  expect((await (await replay.GET(request("GET", undefined, b))).json()).items).toEqual([]);
+  const stream = request("GET");
+  stream.headers.set("accept", "text/event-stream");
+  expect(await (await replay.GET(stream)).text()).toContain(items[0].auditChecksum);
+  for (const handler of [replay, replayAlias]) {
+    expect((await handler.DELETE(request("DELETE", { id: items[0].id }))).status).toBe(405);
+    expect((await handler.PATCH(request("PATCH", { id: items[0].id, expectedVersion: 3, status: "edited" }))).status).toBe(405);
+  }
+  for (const sql of [
+    "DELETE FROM agentic_human_core_f04_state_f04 WHERE id=$1",
+    "UPDATE agentic_human_core_f04_state_f04 SET audit_checksum='rewritten' WHERE id=$1",
+  ]) {
+    await expect(owner.query(sql, [items[0].id])).rejects.toMatchObject({ code: "42501" });
+  }
+  const fresh = new Pool({ connectionString: url });
+  try {
+    expect((await fresh.query("SELECT r11_replay_digest(t) AS digest FROM agentic_human_core_f04_state_f04 t WHERE id=$1", [items[0].id])).rows[0].digest).toBe(items[0].auditChecksum);
+  } finally {
+    await fresh.end();
+  }
+});
