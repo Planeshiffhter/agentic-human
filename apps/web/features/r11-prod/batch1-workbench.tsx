@@ -1,5 +1,10 @@
 "use client";
 
+import { UnavailableBatch, useInstalledTabs } from "./installed-tabs";
+
+import { ExecutionReplay } from "./execution-replay";
+import { workspaceRequest } from "./workspace-request";
+
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import type { Batch1FeatureKey } from "@/lib/r11/batch1/repository";
 
@@ -54,12 +59,7 @@ function buildCreateBody(tab: Batch1FeatureKey, title: string): Record<string, u
         statusLabel: "co-editing",
       };
     case "f04":
-      return {
-        runId: "run-001",
-        stepSummary: title,
-        sourceSpans: [{ file: "apps/web/lib/r11/auth-guard.ts", startLine: 1, endLine: 20 }],
-        confidence: 0.96,
-      };
+      throw new Error("Use the append-only replay form");
     case "f05":
       return {
         toolName: title,
@@ -73,7 +73,16 @@ function buildCreateBody(tab: Batch1FeatureKey, title: string): Record<string, u
 }
 
 export function Batch1Workbench() {
-  const [activeTab, setActiveTab] = useState<Batch1FeatureKey>("f01");
+  const { tabs, initial } = useInstalledTabs(TABS);
+  if (!initial) return <UnavailableBatch />;
+  return <InstalledWorkbench key={initial.endpoint} tabs={tabs} initial={initial} />;
+}
+
+function InstalledWorkbench({ tabs, initial }: {
+  readonly tabs: typeof TABS;
+  readonly initial: (typeof TABS)[number];
+}) {
+  const [activeTab, setActiveTab] = useState<Batch1FeatureKey>(initial.key);
   const [items, setItems] = useState<WorkbenchItem[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [degradedMode, setDegradedMode] = useState<boolean>(false);
@@ -82,13 +91,13 @@ export function Batch1Workbench() {
   const [titleInput, setTitleInput] = useState<string>("");
   const [submitting, setSubmitting] = useState<boolean>(false);
 
-  const currentTab = TABS.find((t) => t.key === activeTab) ?? TABS[0]!;
+  const currentTab = tabs.find((t) => t.key === activeTab) ?? initial;
 
   const fetchItems = useCallback(async () => {
     setLoading(true);
     setErrorMessage(null);
     try {
-      const response = await fetch(currentTab.endpoint, {
+      const response = await workspaceRequest(currentTab.endpoint, {
         method: "GET",
         credentials: "include",
         headers: { accept: "application/json" },
@@ -113,8 +122,8 @@ export function Batch1Workbench() {
   }, [currentTab.endpoint]);
 
   useEffect(() => {
-    void fetchItems();
-  }, [fetchItems]);
+    if (activeTab !== "f04") void fetchItems();
+  }, [activeTab, fetchItems]);
 
   async function handleCreate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -123,7 +132,7 @@ export function Batch1Workbench() {
     setErrorMessage(null);
     setSuccessMessage(null);
     try {
-      const response = await fetch(currentTab.endpoint, {
+      const response = await workspaceRequest(currentTab.endpoint, {
         method: "POST",
         credentials: "include",
         headers: {
@@ -153,7 +162,7 @@ export function Batch1Workbench() {
     setSuccessMessage(null);
     try {
       const nextStatus = activeTab === "f05" ? "approved" : "completed";
-      const response = await fetch(currentTab.endpoint, {
+      const response = await workspaceRequest(currentTab.endpoint, {
         method: "PATCH",
         credentials: "include",
         headers: { "content-type": "application/json" },
@@ -180,7 +189,7 @@ export function Batch1Workbench() {
     setErrorMessage(null);
     setSuccessMessage(null);
     try {
-      const response = await fetch(currentTab.endpoint, {
+      const response = await workspaceRequest(currentTab.endpoint, {
         method: "DELETE",
         credentials: "include",
         headers: { "content-type": "application/json" },
@@ -208,7 +217,7 @@ export function Batch1Workbench() {
             Batch 1 (R11-F01 to R11-F05) — Authenticated PostgreSQL-backed control plane
           </p>
         </div>
-        <span
+        {activeTab !== "f04" && <span
           role="status"
           className={`rounded-md px-3 py-1 text-xs font-medium ${
             degradedMode
@@ -217,11 +226,11 @@ export function Batch1Workbench() {
           }`}
         >
           {degradedMode ? "Degraded Fallback Active" : "System Healthy"}
-        </span>
+        </span>}
       </header>
 
       <nav className="flex flex-wrap gap-2" aria-label="Batch 1 Features">
-        {TABS.map((tab) => (
+        {tabs.map((tab) => (
           <button
             key={tab.key}
             type="button"
@@ -238,6 +247,7 @@ export function Batch1Workbench() {
         ))}
       </nav>
 
+      {activeTab === "f04" ? <ExecutionReplay endpoint={currentTab.endpoint} /> : <>
       <form onSubmit={handleCreate} className="flex flex-wrap gap-2">
         <label htmlFor="r11-create-input" className="sr-only">
           New {currentTab.code} entry label
@@ -315,6 +325,7 @@ export function Batch1Workbench() {
           ))}
         </ul>
       )}
+      </>}
     </section>
   );
 }

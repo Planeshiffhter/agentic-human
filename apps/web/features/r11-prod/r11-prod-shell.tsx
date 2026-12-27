@@ -1,5 +1,6 @@
 "use client";
 
+import { installedFeatures } from "./installed-tabs";
 import { useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -43,6 +44,7 @@ export function R11ProdShell({ initialBatch = "batch16" }: { readonly initialBat
   const params = useParams<{ workspaceSlug?: string }>();
   const workspaceSlug = typeof params?.workspaceSlug === "string" ? params.workspaceSlug : "";
 
+  const installed = new Set(installedFeatures().map((feature) => `batch${feature.batch}`));
   const tabs: readonly { key: BatchKey; label: string }[] = [
     { key: "batch1", label: "Batch 1 (R11-F01–F05)" },
     { key: "batch2", label: "Batch 2 (R11-F06–F10)" },
@@ -73,7 +75,7 @@ export function R11ProdShell({ initialBatch = "batch16" }: { readonly initialBat
             Overview (80 Features)
           </Link>
         ) : null}
-        {tabs.map((tab) => (
+        {tabs.filter((tab) => installed.has(tab.key)).map((tab) => (
           <button
             key={tab.key}
             type="button"

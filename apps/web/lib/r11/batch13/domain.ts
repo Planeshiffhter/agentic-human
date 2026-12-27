@@ -76,24 +76,26 @@ export const F61CreateSchema = z.object({
   addressedCommentIds: z.array(z.string().min(1).max(64)).min(1).max(50),
 });
 
-export const F62CreateSchema = z.object({
-  idempotencyKey: z.string().min(4).max(128).optional(),
-  repoSlug: z.string().min(3).max(160),
-  commitSha: z.string().regex(/^[a-f0-9]{7,40}$/i),
-  indexerEngine: z.enum(["scip", "tree-sitter", "hybrid"]).default("hybrid"),
-  incrementalHookEnabled: z.boolean().default(true),
-  hopLatencyMs: z.number().min(0).max(5000),
-  symbolEdges: z
-    .array(
-      z.object({
-        fromSymbol: z.string().min(1).max(160),
-        toSymbol: z.string().min(1).max(160),
-        relation: z.enum(["calls", "imports", "implements", "reads"]),
-      })
-    )
-    .min(1)
-    .max(200),
-});
+const symbolId = z.string().min(1).max(320).refine(id => Array.from(id).every(c => c.charCodeAt(0) > 31));
+export const F62CreateSchema = z.strictObject({
+  schemaVersion: z.literal(1),
+  repoSlug: z.string().max(160).regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/),
+  commitSha: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+  expectedVersion: z.number().int().nonnegative(),
+  indexerEngine: z.enum(["scip", "tree-sitter", "typescript"]),
+  symbols: z.array(z.strictObject({
+    id: symbolId, name: z.string().min(1).max(160),
+    path: z.string().min(1).max(240).refine(p => !p.startsWith("/") && !p.includes("\\") && !p.includes("\0") &&
+      p.split("/").every(part => part !== "" && part !== "." && part !== "..")),
+    line: z.number().int().positive(),
+  })).max(3000),
+  symbolEdges: z.array(z.strictObject({
+    fromSymbol: symbolId, toSymbol: symbolId, relation: z.enum(["calls", "imports", "implements", "reads"]),
+  })).max(8000),
+}).refine(data => {
+  const nodes = new Set(data.symbols.map(s => s.id));
+  return nodes.size === data.symbols.length && data.symbolEdges.every(e => nodes.has(e.fromSymbol) && nodes.has(e.toSymbol));
+}, "Duplicate or missing symbol");
 
 export const F63CreateSchema = z.object({
   idempotencyKey: z.string().min(4).max(128).optional(),
@@ -178,38 +180,11 @@ export function evaluatePrReviewRemediation(
   };
 }
 
-export function evaluateCodebaseArchMap(
-  input: z.infer<typeof F62CreateSchema>,
-  tenantId: string
-): {
-  readonly nodeCount: number;
-  readonly edgeCount: number;
-  readonly hopLatencyMs: number;
-  readonly incrementalHookEnabled: boolean;
-  readonly slaCompliant: boolean;
-  readonly tenantGraphSha256: string;
-} {
-  const nodes = new Set<string>();
-  for (const edge of input.symbolEdges) {
-    nodes.add(edge.fromSymbol);
-    nodes.add(edge.toSymbol);
-  }
-  const slaCompliant = input.hopLatencyMs < 50 && input.incrementalHookEnabled;
-  const tenantGraphSha256 = canonicalChecksum({
-    tenantId,
-    repoSlug: input.repoSlug,
-    commitSha: input.commitSha,
-    indexerEngine: input.indexerEngine,
-    edges: input.symbolEdges,
-  });
-
+export function evaluateCodebaseArchMap(input: z.infer<typeof F62CreateSchema>, tenantId: string) {
+  const { repoSlug, commitSha, indexerEngine, symbols, symbolEdges } = input;
   return {
-    nodeCount: nodes.size,
-    edgeCount: input.symbolEdges.length,
-    hopLatencyMs: input.hopLatencyMs,
-    incrementalHookEnabled: input.incrementalHookEnabled,
-    slaCompliant,
-    tenantGraphSha256,
+    nodeCount: symbols.length, edgeCount: symbolEdges.length,
+    tenantGraphSha256: canonicalChecksum({ tenantId, repoSlug, commitSha, indexerEngine, symbols, symbolEdges }),
   };
 }
 

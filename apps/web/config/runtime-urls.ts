@@ -119,6 +119,11 @@ export function runtimeRewriteDestination(
     return docsUrl ? appendPath(docsUrl, pathname) : undefined;
   }
 
+  // R11 routes run in the Next.js Node runtime. Other API namespaces stay on Go.
+  if (pathname.startsWith("/api/v2/r11/") || pathname.startsWith("/api/v2/agentic_human/")) {
+    return undefined;
+  }
+
   const remoteApiUrl = resolveRemoteApiUrl(env);
   if (!remoteApiUrl) return undefined;
 

@@ -1,5 +1,10 @@
 "use client";
 
+import { ReleaseReport } from "./release-report";
+import { UnavailableBatch, useInstalledTabs } from "./installed-tabs";
+
+import { workspaceRequest } from "./workspace-request";
+
 import { useCallback, useEffect, useState } from "react";
 
 type Batch3TabKey = "f11" | "f12" | "f13" | "f14" | "f15";
@@ -97,20 +102,21 @@ const TAB_CONFIG: readonly {
     featureId: "R11-F15",
     label: "CI Quality Gate",
     endpoint: "/api/v2/r11/ci-quality",
-    sampleLabel: "nightly-contract-suite",
-    buildSampleBody: (label) => ({
-      suiteName: label,
-      baselineSchema: { id: "string", tenantId: "string" },
-      candidateSchema: { id: "string", tenantId: "string", version: "number" },
-      idorCasesTested: 12,
-      idorCasesBlocked: 12,
-      pipelineDurationSec: 94,
-    }),
+    sampleLabel: "", buildSampleBody: () => ({}),
   },
 ];
 
 export function Batch3Workbench() {
-  const [activeTab, setActiveTab] = useState<Batch3TabKey>("f11");
+  const { tabs, initial } = useInstalledTabs(TAB_CONFIG);
+  if (!initial) return <UnavailableBatch />;
+  return <InstalledWorkbench key={initial.endpoint} tabs={tabs} initial={initial} />;
+}
+
+function InstalledWorkbench({ tabs, initial }: {
+  readonly tabs: typeof TAB_CONFIG;
+  readonly initial: (typeof TAB_CONFIG)[number];
+}) {
+  const [activeTab, setActiveTab] = useState<Batch3TabKey>(initial.key);
   const [records, setRecords] = useState<readonly Batch3ApiRecord[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -120,13 +126,14 @@ export function Batch3Workbench() {
   const [inputLabel, setInputLabel] = useState<string>("");
   const [submitting, setSubmitting] = useState<boolean>(false);
 
-  const currentTab = TAB_CONFIG.find((t) => t.key === activeTab) ?? TAB_CONFIG[0]!;
+  const currentTab = tabs.find((t) => t.key === activeTab) ?? initial;
 
   const loadRecords = useCallback(async () => {
+    if (currentTab.key === "f15") return;
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(currentTab.endpoint, {
+      const res = await workspaceRequest(currentTab.endpoint, {
         method: "GET",
         credentials: "include",
         headers: { Accept: "application/json" },
@@ -146,7 +153,7 @@ export function Batch3Workbench() {
     } finally {
       setLoading(false);
     }
-  }, [currentTab.endpoint]);
+  }, [currentTab.endpoint, currentTab.key]);
 
   useEffect(() => {
     void loadRecords();
@@ -158,7 +165,7 @@ export function Batch3Workbench() {
     setError(null);
     setStatusMessage(null);
     try {
-      const res = await fetch(currentTab.endpoint, {
+      const res = await workspaceRequest(currentTab.endpoint, {
         method: "POST",
         credentials: "include",
         headers: {
@@ -190,7 +197,7 @@ export function Batch3Workbench() {
     setStatusMessage(null);
     const nextStatus = record.status === "completed" ? "active" : "completed";
     try {
-      const res = await fetch(currentTab.endpoint, {
+      const res = await workspaceRequest(currentTab.endpoint, {
         method: "PATCH",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
@@ -219,7 +226,7 @@ export function Batch3Workbench() {
     setError(null);
     setStatusMessage(null);
     try {
-      const res = await fetch(currentTab.endpoint, {
+      const res = await workspaceRequest(currentTab.endpoint, {
         method: "DELETE",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
@@ -250,10 +257,10 @@ export function Batch3Workbench() {
             R11 Batch 3 — Telemetry, MCP, CloudEvents &amp; CI Workbench
           </h1>
           <p className="text-sm text-muted-foreground">
-            Live tenant-isolated CRUD controls for R11-F11 through R11-F15.
+            Workspace telemetry, integration checks and release reports.
           </p>
         </div>
-        <div className="flex items-center gap-2 text-xs">
+        {currentTab.key !== "f15" && <div className="flex items-center gap-2 text-xs">
           <span
             data-testid="health-badge"
             className={
@@ -267,11 +274,11 @@ export function Batch3Workbench() {
           {latencyMs !== null && (
             <span className="rounded-md bg-muted px-2 py-1 font-mono">{latencyMs}ms</span>
           )}
-        </div>
+        </div>}
       </header>
 
       <nav aria-label="Batch 3 features" className="flex flex-wrap gap-2">
-        {TAB_CONFIG.map((tab) => (
+        {tabs.map((tab) => (
           <button
             key={tab.key}
             type="button"
@@ -291,6 +298,8 @@ export function Batch3Workbench() {
         ))}
       </nav>
 
+      {currentTab.key === "f15" ? <ReleaseReport title="CI quality" endpoint={currentTab.endpoint}
+        instructions="Use scripts/r11-quality.mjs with the Vitest, contract, isolation and load files. All tests must pass in under 8 minutes. p95 must be at most 250 ms and errors at most 1%." /> : <>
       <div className="flex flex-wrap items-center gap-2 rounded-lg border p-3">
         <label htmlFor="batch3-label-input" className="sr-only">
           Record label or query
@@ -372,6 +381,7 @@ export function Batch3Workbench() {
           ))}
         </ul>
       )}
+      </>}
     </section>
   );
 }

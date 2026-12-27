@@ -15,7 +15,7 @@ describe("Batch15Workbench", () => {
       })
     );
 
-    render(<Batch15Workbench workspaceId="ws-test" />);
+    render(<Batch15Workbench />);
     expect(
       screen.getByText(/Batch 15 Workbench \(R11-F71–R11-F75\)/i)
     ).toBeTruthy();
@@ -42,7 +42,7 @@ describe("Batch15Workbench", () => {
       )
     );
 
-    render(<Batch15Workbench workspaceId="ws-test" />);
+    render(<Batch15Workbench />);
     await waitFor(() => {
       expect(screen.getByText("Degraded")).toBeTruthy();
       expect(screen.getByRole("alert").textContent).toContain(

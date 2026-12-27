@@ -1,8 +1,10 @@
+import { withR11Runtime } from "../runtime";
 import { randomUUID } from "node:crypto";
 import {
   createNoStoreJsonResponse,
   createPgAuthLookup,
   enforceR11AuthGuard,
+  workspaceForFailure,
   type AuthLookupPort,
   type R11Role,
 } from "../auth-guard";
@@ -24,7 +26,7 @@ import {
   F05CreateSchema,
   mergeVectorClocks,
   PatchRecordSchema,
-  TenantResilienceController,
+  type TenantResilienceController,
   validateAcyclicDag,
 } from "./domain";
 import {
@@ -36,18 +38,15 @@ export interface Batch1HandlerDeps {
   readonly repo: PgBatch1Repository;
   readonly authLookup: AuthLookupPort;
   readonly signingSecret: string;
-  readonly resilience: TenantResilienceController;
+  readonly resilience?: TenantResilienceController;
 }
 
-async function resolveDefaultDeps(
-  resilience: TenantResilienceController
-): Promise<Batch1HandlerDeps> {
+async function resolveDefaultDeps(): Promise<Batch1HandlerDeps> {
   const db = await getR11PgExecutor();
   return {
     repo: new PgBatch1Repository(db),
     authLookup: createPgAuthLookup(db),
     signingSecret: getValidatedSigningSecret(),
-    resilience,
   };
 }
 
@@ -74,12 +73,16 @@ export function createBatch1RouteHandlers(
   feature: Batch1FeatureKey,
   depsOverride?: Batch1HandlerDeps
 ) {
+  if (depsOverride) return makeHandlers(feature, depsOverride);
+  return withR11Runtime(feature, makeHandlers(feature));
+}
+
+function makeHandlers(feature: Batch1FeatureKey, depsOverride?: Batch1HandlerDeps) {
   const meta = BATCH1_FEATURES[feature];
-  const defaultResilience = new TenantResilienceController();
 
   async function getDeps(): Promise<Batch1HandlerDeps> {
     if (depsOverride) return depsOverride;
-    return resolveDefaultDeps(defaultResilience);
+    return resolveDefaultDeps();
   }
 
   async function GET(request: Request): Promise<Response> {
@@ -88,7 +91,7 @@ export function createBatch1RouteHandlers(
     const url = new URL(request.url);
     const targetTenantId = url.searchParams.get("tenantId") ?? undefined;
     const auth = await enforceR11AuthGuard(request, {
-      requiredRole: "viewer",
+      requiredRole: feature === "f04" ? "operator" : "viewer",
       ...(targetTenantId ? { targetTenantId } : {}),
       lookup: deps.authLookup,
       signingSecret: deps.signingSecret,
@@ -96,20 +99,32 @@ export function createBatch1RouteHandlers(
     if (!auth.ok) return auth.response;
 
     const { tenantId } = auth.principal;
-    if (deps.resilience.isTenantDegraded(tenantId)) {
+    if (deps.resilience?.isTenantDegraded(tenantId)) {
       return createNoStoreJsonResponse(
         { error: { code: "CIRCUIT_OPEN", message: `Circuit breaker open for ${meta.featureId}` } },
         503
       );
     }
-    if (!deps.resilience.consumeRateLimit(tenantId)) {
+    if (deps.resilience && !deps.resilience.consumeRateLimit(tenantId)) {
       return createNoStoreJsonResponse(
         { error: { code: "RATE_LIMITED", message: "Tenant rate limit exceeded" } },
         429
       );
     }
 
-    const records = await deps.repo.listByTenant(feature, tenantId);
+    let records;
+    let next: number | null = null;
+    if (feature === "f04") {
+      const before = Number(url.searchParams.get("before") ?? "2147483648");
+      if (!Number.isSafeInteger(before) || before < 1 || before > 2147483648) {
+        return createNoStoreJsonResponse({ error: { code: "INVALID_CURSOR" } }, 400);
+      }
+      const page = await deps.repo.replayPage(tenantId, before);
+      if (!page) return createNoStoreJsonResponse({ error: { code: "INVALID_CHAIN" } }, 409);
+      ({ items: records, next } = page);
+    } else {
+      records = await deps.repo.listByTenant(feature, tenantId);
+    }
     const accept = request.headers.get("accept") ?? "";
     if (accept.includes("text/event-stream")) {
       return buildSseProgressStream(
@@ -123,9 +138,10 @@ export function createBatch1RouteHandlers(
       {
         featureId: meta.featureId,
         tenantId,
-        degradedMode: deps.resilience.isTenantDegraded(tenantId),
+        degradedMode: deps.resilience?.isTenantDegraded(tenantId) ?? false,
         serverLatencyMs: measureLatencyMs(startMs),
         items: records,
+        ...(feature === "f04" ? { next, schemaVersion: 1 } : {}),
       },
       200
     );
@@ -173,27 +189,33 @@ export function createBatch1RouteHandlers(
     if (!auth.ok) return auth.response;
 
     const { tenantId, actorId } = auth.principal;
-    if (deps.resilience.isTenantDegraded(tenantId)) {
+    if (deps.resilience?.isTenantDegraded(tenantId)) {
       return createNoStoreJsonResponse(
         { error: { code: "CIRCUIT_OPEN", message: `Circuit breaker open for ${meta.featureId}` } },
         503
       );
     }
-    if (!deps.resilience.consumeRateLimit(tenantId)) {
+    if (deps.resilience && !deps.resilience.consumeRateLimit(tenantId)) {
       return createNoStoreJsonResponse(
         { error: { code: "RATE_LIMITED", message: "Tenant rate limit exceeded" } },
         429
       );
     }
 
-    const idempotencyKey =
-      request.headers.get("idempotency-key")?.trim() || randomUUID();
+    const suppliedKey = request.headers.get("idempotency-key")?.trim();
+    if (feature === "f04" && !suppliedKey) {
+      return createNoStoreJsonResponse({ error: { code: "MISSING_IDEMPOTENCY_KEY" } }, 400);
+    }
+    const idempotencyKey = feature === "f04" ? `note/${actorId}/${suppliedKey}` : suppliedKey || randomUUID();
     const existing = await deps.repo.findByIdempotencyKey(
       feature,
       tenantId,
       idempotencyKey
     );
     if (existing) {
+      if (feature === "f04" && existing.payloadJson.requestDigest !== canonicalChecksum(parsed.data)) {
+        return createNoStoreJsonResponse({ error: { code: "IDEMPOTENCY_CONFLICT" } }, 409);
+      }
       return createNoStoreJsonResponse(
         {
           featureId: meta.featureId,
@@ -212,7 +234,7 @@ export function createBatch1RouteHandlers(
     const recordId = randomUUID();
     let payloadJson: Record<string, unknown> = { ...parsed.data, createdBy: actorId };
     let status = "active";
-    let prevChecksum: string | undefined;
+
     let approvalSeal: string | undefined;
 
     if (feature === "f01") {
@@ -235,7 +257,12 @@ export function createBatch1RouteHandlers(
       };
     } else if (feature === "f04") {
       const f04Data = parsed.data as ReturnType<typeof F04CreateSchema.parse>;
-      prevChecksum = f04Data.prevChecksum;
+      if (f04Data.expectedVersion !== undefined &&
+          f04Data.expectedVersion !== await deps.repo.lockReplay(tenantId)) {
+        return createNoStoreJsonResponse({ error: { code: "STALE_REPLAY" } }, 409);
+      }
+      status = "annotated";
+      payloadJson = { ...payloadJson, kind: "annotation", requestDigest: canonicalChecksum(parsed.data) };
     } else if (feature === "f05") {
       const f05Data = parsed.data as ReturnType<typeof F05CreateSchema.parse>;
       const dag = validateAcyclicDag(f05Data.policyNodes, f05Data.policyEdges);
@@ -265,7 +292,7 @@ export function createBatch1RouteHandlers(
       tenantId,
       recordId,
       status,
-      prevChecksum: prevChecksum ?? null,
+      prevChecksum: null,
       payloadJson,
     });
 
@@ -276,7 +303,6 @@ export function createBatch1RouteHandlers(
       status,
       payloadJson,
       auditChecksum,
-      ...(prevChecksum !== undefined ? { prevChecksum } : {}),
       ...(approvalSeal !== undefined ? { approvalSeal } : {}),
     });
 
@@ -294,7 +320,7 @@ export function createBatch1RouteHandlers(
       {
         featureId: meta.featureId,
         idempotentReplay: false,
-        degradedMode: deps.resilience.isTenantDegraded(tenantId),
+        degradedMode: deps.resilience?.isTenantDegraded(tenantId) ?? false,
         serverLatencyMs: measureLatencyMs(startMs),
         item: created,
         event: buildCloudEvent(feature, tenantId, created.id, {
@@ -306,7 +332,17 @@ export function createBatch1RouteHandlers(
     );
   }
 
+  async function rejectRewrite(request: Request) {
+    const deps = await getDeps();
+    const auth = await enforceR11AuthGuard(request, {
+      requiredRole: "operator", lookup: deps.authLookup, signingSecret: deps.signingSecret,
+    });
+    if (!auth.ok) return auth.response;
+    return createNoStoreJsonResponse({ error: { code: "IMMUTABLE_HISTORY" } }, 405, { allow: "GET, POST, OPTIONS" });
+  }
+
   async function PATCH(request: Request): Promise<Response> {
+    if (feature === "f04") return rejectRewrite(request);
     const startMs = performance.now();
     const deps = await getDeps();
     let rawBody: unknown;
@@ -347,13 +383,13 @@ export function createBatch1RouteHandlers(
     if (!auth.ok) return auth.response;
 
     const { tenantId, actorId } = auth.principal;
-    if (deps.resilience.isTenantDegraded(tenantId)) {
+    if (deps.resilience?.isTenantDegraded(tenantId)) {
       return createNoStoreJsonResponse(
         { error: { code: "CIRCUIT_OPEN", message: `Circuit breaker open for ${meta.featureId}` } },
         503
       );
     }
-    if (!deps.resilience.consumeRateLimit(tenantId)) {
+    if (deps.resilience && !deps.resilience.consumeRateLimit(tenantId)) {
       return createNoStoreJsonResponse(
         { error: { code: "RATE_LIMITED", message: "Tenant rate limit exceeded" } },
         429
@@ -433,6 +469,7 @@ export function createBatch1RouteHandlers(
   }
 
   async function DELETE(request: Request): Promise<Response> {
+    if (feature === "f04") return rejectRewrite(request);
     const startMs = performance.now();
     const deps = await getDeps();
     let rawBody: unknown;
@@ -461,13 +498,13 @@ export function createBatch1RouteHandlers(
     if (!auth.ok) return auth.response;
 
     const { tenantId } = auth.principal;
-    if (deps.resilience.isTenantDegraded(tenantId)) {
+    if (deps.resilience?.isTenantDegraded(tenantId)) {
       return createNoStoreJsonResponse(
         { error: { code: "CIRCUIT_OPEN", message: `Circuit breaker open for ${meta.featureId}` } },
         503
       );
     }
-    if (!deps.resilience.consumeRateLimit(tenantId)) {
+    if (deps.resilience && !deps.resilience.consumeRateLimit(tenantId)) {
       return createNoStoreJsonResponse(
         { error: { code: "RATE_LIMITED", message: "Tenant rate limit exceeded" } },
         429
@@ -501,7 +538,7 @@ export function createBatch1RouteHandlers(
     return new Response(null, {
       status: 204,
       headers: {
-        allow: "GET, POST, PATCH, DELETE, OPTIONS",
+        allow: feature === "f04" ? "GET, POST, OPTIONS" : "GET, POST, PATCH, DELETE, OPTIONS",
         "cache-control": "no-store",
       },
     });
@@ -515,12 +552,8 @@ export function createBatch1RouteHandlers(
         return await handler(request);
       } catch (err) {
         const deps = await getDeps();
-        const url = new URL(request.url);
-        const tenantKey =
-          url.searchParams.get("tenantId") ??
-          request.headers.get("x-tenant-id") ??
-          "global";
-        deps.resilience.recordFailure(tenantKey);
+        const tenantKey = workspaceForFailure(request);
+        if (tenantKey) deps.resilience?.recordFailure(tenantKey);
         return createNoStoreJsonResponse(
           {
             error: {

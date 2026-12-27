@@ -95,13 +95,23 @@ export const F47CreateSchema = z.object({
   idleHibernateMinutes: z.number().int().min(1).max(120).default(15),
 });
 
-export const F48CreateSchema = z.object({
+export const ARTIFACT_LIMIT = 4 * 1024 * 1024;
+const hex = z.string().regex(/^[a-f0-9]{64}$/);
+const dimension = z.string().trim().min(1).max(128).regex(/^[a-zA-Z0-9_+.:/-]+$/);
+export const CacheAddress = z.strictObject({
   toolchain: z.enum(["bazel", "cargo", "pnpm"]),
-  artifactDigest: z.string().trim().regex(/^[a-f0-9]{64}$/i, "artifactDigest must be 64-char SHA-256 hex"),
-  expectedContentHash: z.string().trim().regex(/^[a-f0-9]{64}$/i, "expectedContentHash must be 64-char SHA-256 hex"),
-  coldBuildMs: z.number().positive().max(3_600_000).default(120_000),
-  cachedBuildMs: z.number().min(1).max(3_600_000).default(18_000),
+  toolchainVersion: dimension,
+  target: dimension,
+  inputDigest: hex,
+  expectedContentHash: hex,
 });
+export const F48CreateSchema = CacheAddress.extend({
+  artifactBase64: z.string().min(4).max(4 * Math.ceil(ARTIFACT_LIMIT / 3)),
+});
+export const CacheDelete = z.strictObject({
+  id: z.string().uuid(), expectedVersion: z.number().int().positive(),
+});
+export const CachePatch = CacheDelete.extend({ status: z.enum(["verified", "invalidated"]) });
 
 export const F49CreateSchema = z.object({
   canvasId: z.string().trim().min(2).max(120),
@@ -243,27 +253,19 @@ export function verifyPreviewGateSignature(
   return constantTimeEqualHex(expected, signature);
 }
 
-export function evaluateHermeticBuildCache(
-  input: z.infer<typeof F48CreateSchema>,
-  tenantId: string
-): {
-  readonly contentHashVerified: boolean;
-  readonly speedupPercent: number;
-  readonly casKey: string;
-  readonly slaMet: boolean;
-} {
-  const contentHashVerified = constantTimeEqualHex(
-    input.artifactDigest.toLowerCase(),
-    input.expectedContentHash.toLowerCase()
-  );
-  const speedupPercent =
-    Math.round(((input.coldBuildMs - input.cachedBuildMs) / input.coldBuildMs) * 10_000) / 100;
-  const casKey = sha256Hex(`${tenantId}|${input.toolchain}|${input.artifactDigest.toLowerCase()}`);
+export function cacheKey(tenantId: string, address: z.infer<typeof CacheAddress>) {
+  const { toolchain, toolchainVersion, target, inputDigest, expectedContentHash } = address;
+  return canonicalChecksum({ format: 1, tenantId, toolchain, toolchainVersion, target, inputDigest, expectedContentHash });
+}
+
+export function evaluateHermeticBuildCache(input: z.infer<typeof F48CreateSchema>, tenantId: string) {
+  const bytes = Buffer.from(input.artifactBase64, "base64");
   return {
-    contentHashVerified,
-    speedupPercent,
-    casKey,
-    slaMet: contentHashVerified && speedupPercent >= 80,
+    contentHashVerified: bytes.length > 0 && bytes.length <= ARTIFACT_LIMIT &&
+      bytes.toString("base64") === input.artifactBase64 &&
+      constantTimeEqualHex(sha256Hex(bytes), input.expectedContentHash),
+    size: bytes.length,
+    casKey: cacheKey(tenantId, input),
   };
 }
 

@@ -328,6 +328,38 @@ describe("Batch 3 Production Routes (R11-F11 through R11-F15)", () => {
     expect(body.record.payload.results[0]?.id).toBe("match-both");
   });
 
+  it("rejects stale files and denies insufficient authority before writing any evidence", async () => {
+    const env = createTestEnv();
+    const h = createBatch3RouteHandlers("f15", env);
+    const post = (report: unknown, token = ADMIN_API_KEY) => h.POST(new Request("https://example.org", {
+      method: "POST", body: JSON.stringify(report), headers: { authorization: "Bearer " + token },
+    }));
+    const report = {
+  schemaVersion: 1, revision: "a".repeat(40), suiteName: "ci",
+  baselineSchema: { id: "string" }, candidateSchema: { id: "string" },
+  ci: { revision: "a".repeat(40), durationMs: 500, timedOut: false, tests: ["passed"], foreignReads: Array(10).fill(403) },
+  load: { revision: "a".repeat(40), samples: Array.from({length: 20}, () => ({ ms: 250, status: 200 })) }
+};
+    expect((await post(report, VIEWER_API_KEY)).status).toBe(403);
+    expect((await post({ ...report, revision: "c".repeat(40) })).status).toBe(409);
+    expect((await post({ ...report, gatePassed: true })).status).toBe(400);
+    expect((await post({ ...report, load: undefined })).status).toBe(400);
+    expect(env.ledger).toHaveLength(0);
+    const saved = await post(report);
+    expect((await saved.json()).record.payload).toMatchObject({ gatePassed: true, p95Ms: 250, errorRate: 0 });
+    report.load.samples[0]!.ms = 251;
+    report.load.samples[1]!.ms = 252;
+    report.load.samples[2]!.status = 500;
+    report.ci.foreignReads[0] = 200;
+    report.ci.durationMs = 480000;
+    report.ci.tests.push("failed");
+    const rejected = await post(report);
+    expect((await rejected.json()).record.payload).toMatchObject({ gatePassed: false, p95Ms: 251, errorRate: 0.05,
+      reasons: ["workspace isolation", "tests", "duration", "p95", "error rate"] });
+    report.ci.timedOut = true;
+    expect((await (await post(report)).json()).record.status).toBe("timeout");
+  });
+
   it("detects breaking OpenAPI schema drift, enforces 409 lock, 429 rate limit, and immutable ledger for R11-F15", async () => {
     const env = createTestEnv();
     const handlers = createBatch3RouteHandlers("f15", env);
@@ -340,11 +372,15 @@ describe("Batch 3 Production Routes (R11-F11 through R11-F15)", () => {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
+          ...{
+  schemaVersion: 1, revision: "a".repeat(40), suiteName: "ci",
+  baselineSchema: { id: "string" }, candidateSchema: { id: "string" },
+  ci: { revision: "a".repeat(40), durationMs: 500, timedOut: false, tests: ["passed"], foreignReads: Array(10).fill(403) },
+  load: { revision: "a".repeat(40), samples: Array.from({length: 20}, () => ({ ms: 250, status: 200 })) }
+},
           suiteName: "pr-contract-check",
           baselineSchema: { id: "string", tenantId: "string" },
           candidateSchema: { id: "number" },
-          idorCasesTested: 10,
-          idorCasesBlocked: 10,
         }),
       })
     );
@@ -387,8 +423,8 @@ describe("Batch 3 Production Routes (R11-F11 through R11-F15)", () => {
         body: JSON.stringify({ id: body.record.id }),
       })
     );
-    expect(deleted.status).toBe(200);
-    expect(env.ledger.length).toBeGreaterThanOrEqual(2);
+    expect(deleted.status).toBe(409);
+    expect(env.ledger).toHaveLength(1);
 
     const tightHandlers = createBatch3RouteHandlers("f15", {
       ...env,

@@ -1,5 +1,9 @@
 "use client";
 
+import { UnavailableBatch, useInstalledTabs } from "./installed-tabs";
+
+import { workspaceRequest } from "./workspace-request";
+
 import { useCallback, useEffect, useState } from "react";
 import type { Batch10FeatureKey, Batch10Record } from "@/lib/r11/batch10/repository";
 
@@ -12,7 +16,7 @@ interface FeatureTabMeta {
   readonly defaultPayload: Record<string, unknown>;
 }
 
-const SAMPLE_SHA256 = "a".repeat(64);
+import { BuildCache } from "./build-cache";
 
 const BATCH10_TABS: readonly FeatureTabMeta[] = [
   {
@@ -52,13 +56,7 @@ const BATCH10_TABS: readonly FeatureTabMeta[] = [
     title: "Hermetic Build-Cache CAS",
     endpoint: "/api/v2/r11/build-cache",
     aliasEndpoint: "/api/v2/agentic_human/polyglot-hermetic-build-cache-sharing-bazel-cargo-pnpm",
-    defaultPayload: {
-      toolchain: "pnpm",
-      artifactDigest: SAMPLE_SHA256,
-      expectedContentHash: SAMPLE_SHA256,
-      coldBuildMs: 120000,
-      cachedBuildMs: 16000,
-    },
+    defaultPayload: {},
   },
   {
     key: "f49",
@@ -96,23 +94,32 @@ const BATCH10_TABS: readonly FeatureTabMeta[] = [
 type LoadStatus = "loading" | "ready" | "error" | "degraded";
 
 export function Batch10Workbench() {
-  const [activeKey, setActiveKey] = useState<Batch10FeatureKey>("f46");
+  const { tabs, initial } = useInstalledTabs(BATCH10_TABS);
+  if (!initial) return <UnavailableBatch />;
+  return <InstalledWorkbench key={initial.endpoint} tabs={tabs} initial={initial} />;
+}
+
+function InstalledWorkbench({ tabs, initial }: {
+  readonly tabs: typeof BATCH10_TABS;
+  readonly initial: (typeof BATCH10_TABS)[number];
+}) {
+  const [activeKey, setActiveKey] = useState<Batch10FeatureKey>(initial.key);
   const [records, setRecords] = useState<readonly Batch10Record[]>([]);
   const [loadStatus, setLoadStatus] = useState<LoadStatus>("loading");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [payloadText, setPayloadText] = useState<string>(() =>
-    JSON.stringify(BATCH10_TABS[0]?.defaultPayload ?? {}, null, 2)
+    JSON.stringify(initial.defaultPayload ?? {}, null, 2)
   );
   const [submitting, setSubmitting] = useState(false);
 
-  const activeTab = BATCH10_TABS.find((t) => t.key === activeKey) ?? BATCH10_TABS[0]!;
+  const activeTab = tabs.find((t) => t.key === activeKey) ?? initial;
 
   const fetchRecords = useCallback(async (endpoint: string) => {
     setLoadStatus("loading");
     setErrorMessage(null);
     try {
-      const res = await fetch(endpoint, {
+      const res = await workspaceRequest(endpoint, {
         method: "GET",
         headers: { Accept: "application/json" },
         cache: "no-store",
@@ -137,7 +144,7 @@ export function Batch10Workbench() {
   useEffect(() => {
     setPayloadText(JSON.stringify(activeTab.defaultPayload, null, 2));
     setSuccessMessage(null);
-    void fetchRecords(activeTab.endpoint);
+    if (activeTab.key !== "f48") void fetchRecords(activeTab.endpoint);
   }, [activeTab, fetchRecords]);
 
   async function handleCreate() {
@@ -146,7 +153,7 @@ export function Batch10Workbench() {
     setSuccessMessage(null);
     try {
       const parsed = JSON.parse(payloadText) as Record<string, unknown>;
-      const res = await fetch(activeTab.endpoint, {
+      const res = await workspaceRequest(activeTab.endpoint, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -174,7 +181,7 @@ export function Batch10Workbench() {
   async function handleBumpStatus(record: Batch10Record) {
     setErrorMessage(null);
     setSuccessMessage(null);
-    const res = await fetch(activeTab.endpoint, {
+    const res = await workspaceRequest(activeTab.endpoint, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -196,7 +203,7 @@ export function Batch10Workbench() {
   async function handleDelete(record: Batch10Record) {
     setErrorMessage(null);
     setSuccessMessage(null);
-    const res = await fetch(activeTab.endpoint, {
+    const res = await workspaceRequest(activeTab.endpoint, {
       method: "DELETE",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id: record.id }),
@@ -217,7 +224,7 @@ export function Batch10Workbench() {
           <h1 className="text-xl font-semibold">
             Batch 10 Production Workbench (R11-F46–R11-F50)
           </h1>
-          <span
+          {activeTab.key !== "f48" && <span
             data-testid="batch10-health-badge"
             className="rounded-full border px-2.5 py-0.5 text-xs font-medium"
           >
@@ -228,7 +235,7 @@ export function Batch10Workbench() {
                 : loadStatus === "loading"
                   ? "Loading"
                   : "Error"}
-          </span>
+          </span>}
         </div>
         <p className="text-sm text-muted-foreground">
           Authenticated PostgreSQL CRUD for DAG Task Decomposer, Ephemeral Preview-Env Mesh,
@@ -237,7 +244,7 @@ export function Batch10Workbench() {
       </header>
 
       <nav aria-label="Batch 10 Features" className="flex flex-wrap gap-2">
-        {BATCH10_TABS.map((tab) => (
+        {tabs.map((tab) => (
           <button
             key={tab.key}
             type="button"
@@ -253,6 +260,7 @@ export function Batch10Workbench() {
           </button>
         ))}
       </nav>
+      {activeTab.key === "f48" ? <BuildCache endpoint={activeTab.endpoint} /> : <>
 
       <div className="rounded-lg border p-4">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -347,6 +355,7 @@ export function Batch10Workbench() {
           </ul>
         )}
       </div>
+      </>}
     </section>
   );
 }
