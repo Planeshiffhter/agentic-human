@@ -71,7 +71,7 @@ describe("Batch14Workbench (R11-F66..F70)", () => {
 
     await waitFor(() => {
       expect(screen.getByRole("alert").textContent).toContain(
-        "Authentication required"
+        "Workspace access required"
       );
     });
     expect(screen.getByTestId("batch14-health-badge").textContent).toBe(

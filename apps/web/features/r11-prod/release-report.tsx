@@ -14,7 +14,7 @@ const receipt = z.object({
 });
 const listing = z.object({ records: z.array(receipt) });
 const button = "rounded-md border px-3 py-2 text-sm disabled:opacity-50";
-type Props = { endpoint: string; title: string; instructions: string };
+type Props = { endpoint: string; title: string; instructions: string; onHealth?: (state: "healthy" | "degraded") => void };
 
 function problem(status: number) {
   if ([401, 403].includes(status)) return "Workspace access required.";
@@ -28,7 +28,7 @@ export function ReleaseReport(props: Props) {
   return <Report key={workspace + props.endpoint} {...props} workspace={workspace} />;
 }
 
-function Report({ workspace, endpoint, title, instructions }: Props & { workspace: string }) {
+function Report({ workspace, endpoint, title, instructions, onHealth }: Props & { workspace: string }) {
   const [file, setFile] = useState<File>();
   const [revision, setRevision] = useState("");
   const [error, setError] = useState("");
@@ -83,6 +83,9 @@ function Report({ workspace, endpoint, title, instructions }: Props & { workspac
     }
   }
   const failure = error || list.error?.message;
+  useEffect(() => {
+    if (!list.isFetching) onHealth?.(failure ? "degraded" : "healthy");
+  }, [failure, list.isFetching, onHealth]);
   return <section aria-label={title} className="space-y-3 rounded-lg border p-4">
     <h2 className="font-semibold">{title}</h2>
     <p className="text-sm text-muted-foreground">{instructions}</p>
