@@ -4,7 +4,12 @@ import { workspaceRequest } from "./workspace-request";
 
 type Stamp = {
   id: string;
-  payloadJson: { revision: number; stateSha256: string; bytes: number; document: string };
+  payloadJson: {
+    revision: number;
+    stateSha256: string;
+    bytes: number;
+    document: string;
+  };
 };
 
 export function Checkpoints({ endpoint }: { endpoint: string }) {
@@ -23,7 +28,10 @@ export function Checkpoints({ endpoint }: { endpoint: string }) {
         const key = (attempt.current ??= crypto.randomUUID());
         const response = await workspaceRequest(endpoint, {
           method: "POST",
-          headers: { "content-type": "application/json", "idempotency-key": key },
+          headers: {
+            "content-type": "application/json",
+            "idempotency-key": key,
+          },
           body: JSON.stringify({
             schemaVersion: 1,
             roomId: id,
@@ -32,29 +40,56 @@ export function Checkpoints({ endpoint }: { endpoint: string }) {
             edges: [{ from: "sync", to: "save" }],
           }),
         });
-        if (!response.ok) throw new Error((await response.json()).error?.code ?? "Retry checkpoint");
+        if (!response.ok) {
+          const failed = await response.json();
+          if (
+            response.status === 503 &&
+            failed.error?.code === "OWN06_PROVIDER_UNAVAILABLE"
+          ) {
+            setItems(failed.lastVerified ? [failed.lastVerified] : []);
+            setError(
+              failed.lastVerified
+                ? "Save unconfirmed. Showing the last verified revision. Retry when connected."
+                : "Save unconfirmed. Retry when connected.",
+            );
+            return;
+          }
+          throw new Error(failed.error?.code ?? "Retry checkpoint");
+        }
         await response.json();
         attempt.current = null;
       }
-      const result = await workspaceRequest(endpoint + "?roomId=" + encodeURIComponent(id), {
-        method: "GET",
-        cache: "no-store",
-      });
+      const result = await workspaceRequest(
+        endpoint + "?roomId=" + encodeURIComponent(id),
+        {
+          method: "GET",
+          cache: "no-store",
+        },
+      );
       const reply = await result.json();
-      if (!result.ok) throw new Error(reply.error?.code ?? "Unable to read checkpoints");
+      if (!result.ok)
+        throw new Error(reply.error?.code ?? "Unable to read checkpoints");
       setItems(reply.items);
     } catch (reason) {
       setItems([]);
-      setError(reason instanceof Error ? reason.message : "Unable to confirm checkpoint");
+      setError(
+        reason instanceof Error
+          ? reason.message
+          : "Unable to confirm checkpoint",
+      );
     } finally {
       setBusy(false);
     }
   }
   return (
-    <section aria-label="Live document checkpoints" className="space-y-3 rounded-md border p-4">
+    <section
+      aria-label="Live document checkpoints"
+      className="space-y-3 rounded-md border p-4"
+    >
       <h2 className="font-medium">Live document checkpoints</h2>
       <p className="text-sm text-muted-foreground">
-        Save the current shared document and verify its revision after reconnecting.
+        Save the current shared document and verify its revision after
+        reconnecting.
       </p>
       <form
         className="flex flex-wrap gap-2"
@@ -77,7 +112,10 @@ export function Checkpoints({ endpoint }: { endpoint: string }) {
             setError("");
           }}
         />
-        <button disabled={!room.trim() || busy} className="rounded-md border px-3 py-1">
+        <button
+          disabled={!room.trim() || busy}
+          className="rounded-md border px-3 py-1"
+        >
           Save checkpoint
         </button>
         <button

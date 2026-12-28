@@ -178,6 +178,37 @@ async function internal(path: "write" | "edit" | "flush", body: unknown, name = 
 }
 
 describe("collaboration server", () => {
+  it("keeps concurrent signed checkpoint controls on a single durable revision", async () => {
+    resetDoc("Control workload");
+    await connect(ada);
+    const headers = { authorization: "Bearer " + ticket(ada), "x-workspace-id": "ws", "x-document": NAME };
+    const url = collabUrl.replace("ws://", "http://") + "/internal/checkpoint";
+    const run = async () => {
+      const response = await fetch(url, { method: "POST", headers });
+      if (response.status !== 200) throw Error("Checkpoint failed " + response.status);
+      return response.text();
+    };
+    const initial = await run();
+    const latencies: number[] = [];
+    const before = performance.now();
+    const count = 600;
+    let peak = process.memoryUsage.rss();
+    const stamps = new Set<string>();
+    await Promise.all(Array.from({ length: 12 }, async () => {
+      for (let i = 0; i < count / 12; i++) {
+        const start = performance.now();
+        stamps.add(await run());
+        latencies.push(performance.now() - start);
+        peak = Math.max(peak, process.memoryUsage.rss());
+      }
+    }));
+    const ops = 1000 * count / (performance.now() - before);
+    expect(stamps).toEqual(new Set([initial]));
+    expect(latencies).toHaveLength(count);
+    const p95 = latencies.sort((a,b) => a-b)[Math.ceil(count * 0.95) - 1]!;
+    console.info("R11-F01 controls", { count, ops, p95, peak });
+  }, 30_000);
+
   it("checkpoints converged offline edits and restores identical vectors on a fresh replica", async () => {
     resetDoc("Base");
     const a = await connect(ada);

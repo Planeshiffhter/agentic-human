@@ -726,6 +726,7 @@ it("requires a fresh document ticket, deduplicates checkpoints and hides private
     });
   let allowed = true;
   let writes = 0;
+  let unavailable = false;
   vi.stubEnv("REMOTE_API_URL", "https://go.example.test");
   vi.stubEnv("R11_COLLAB_ORIGIN", "https://collab.example.test");
   const network = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, options) => {
@@ -744,6 +745,7 @@ it("requires a fresh document ticket, deduplicates checkpoints and hides private
     expect(headers.get("authorization")).toBe("Bearer temporary");
     expect(headers.get("x-document")).toBe(document);
     writes++;
+    if (unavailable) return new Response(null, {status: 503});
     return Response.json({document, revision:9, bytes:42, stateSha256:"f".repeat(64), stateVectorHex:"0102"});
   });
   try {
@@ -772,10 +774,30 @@ it("requires a fresh document ticket, deduplicates checkpoints and hides private
     expect((await primary.POST(send("POST",{...input,documentTitle:"Changed"}))).status).toBe(409);
     expect((await primary.PATCH(send("PATCH",{id,status:"completed",expectedVersion:1}))).status).toBe(409);
     expect((await alias.DELETE(send("DELETE",{id}))).status).toBe(409);
+    unavailable = true;
+    const retry = () => {
+      const req = send("POST", input);
+      req.headers.set("idempotency-key","recovery");
+      return req;
+    };
+    const start = performance.now();
+    const failed = await primary.POST(retry());
+    console.info("F01 fallback ms", performance.now() - start);
+    expect(failed.status).toBe(503);
+    expect(failed.headers.get("retry-after")).toBe("1");
+    expect(await failed.json()).toMatchObject({
+      error:{code:"OWN06_PROVIDER_UNAVAILABLE",retryable:true,degraded_fallback_used:true},
+      lastVerified:{id, payloadJson:{revision:9}},
+    });
+    expect(writes).toBe(5);
+    expect((await (await alias.GET(send("GET"))).json()).items).toHaveLength(1);
+    unavailable = false;
+    expect((await alias.POST(retry())).status).toBe(201);
+    expect((await primary.POST(retry())).status).toBe(200);
     allowed = false;
     expect((await alias.GET(send("GET"))).status).toBe(403);
     expect((await primary.POST(send("POST",input))).status).toBe(403);
-    expect(writes).toBe(1);
+    expect(writes).toBe(6);
   } finally {
     network.mockRestore();
   }
