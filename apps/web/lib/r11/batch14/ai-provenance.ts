@@ -1,3 +1,4 @@
+import { pullRequestStatement } from "./pr-statement";
 import { createPrivateKey, createPublicKey, sign } from "node:crypto";
 import { z } from "zod";
 import { digest, revision } from "../release-artifact";
@@ -17,6 +18,11 @@ const report = z.object({
 }).strict();
 
 export function evaluate(raw: unknown, workspace: string): Decision {
+  if (typeof raw === "object" && raw && "schemaVersion" in raw && raw.schemaVersion === 2) {
+    const pr = pullRequestStatement(raw, workspace);
+    if (!pr) return { code: 400, error: "INVALID_PR_PROVENANCE" };
+    return issue(pr);
+  }
   const parsed = report.safeParse(raw);
   if (!parsed.success) return { code: 400, error: "INVALID_PROVENANCE" };
   const { revision, artifact, components, attribution } = parsed.data;
@@ -47,13 +53,19 @@ export function evaluate(raw: unknown, workspace: string): Decision {
     predicateType: "urn:multica:r11:source-attribution:v1",
     predicate: { workspace, revision, sbom, attribution, lines, aiLines },
   }));
+  return issue({ statement, revision, artifactSha256: artifact.sha256, lines, aiLines });
+}
+
+function issue({ statement, revision, artifactSha256, lines, aiLines }: {
+  statement: Buffer; revision: string; artifactSha256: string; lines: number; aiLines: number;
+}): Decision {
   const pem = process.env.R11_PROVENANCE_PRIVATE_KEY;
   if (!pem) return { code: 503, error: "SIGNER_UNAVAILABLE" };
   const key = createPrivateKey(pem);
   if (key.asymmetricKeyType !== "ed25519") return { code: 503, error: "SIGNER_UNAVAILABLE" };
   const keyId = sha256Hex(createPublicKey(key).export({ format: "der", type: "spki" }));
   return { status: "signed", payload: {
-    revision, artifactSha256: artifact.sha256, lines, aiLines, keyId, algorithm: "Ed25519",
+    revision, artifactSha256, lines, aiLines, keyId, algorithm: "Ed25519",
     statementBase64: statement.toString("base64"), signature: sign(null, statement, key).toString("base64"),
     commitTrailer: "AI-Provenance-Receipt: sha256:" + sha256Hex(statement),
   } };
