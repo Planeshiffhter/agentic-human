@@ -16,6 +16,8 @@
     "turbo.json",
     ".github/workflows/ci.yml",
     ".github/ci-paths.json",
+    "scripts/r11-pr-provenance.mjs",
+    "scripts/r11-trial.mjs",
     "scripts/ci-scope.mjs",
     "scripts/ci-scope.test.mjs"
   ],
