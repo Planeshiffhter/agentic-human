@@ -721,7 +721,7 @@ it("requires a fresh document ticket, deduplicates checkpoints and hides private
     edges: [{ from: "prepare", to: "store" }] };
   const send = (method: string, body?: object, workspace = a) =>
     new Request("https://app.example.test/?roomId=" + roomId, {
-      method, headers: {"x-workspace-id": workspace, "idempotency-key": "doc-write", cookie: "multica_auth=session; unrelated=private"},
+      method, headers: {"x-workspace-id": workspace, "idempotency-key": "doc-write", "x-csrf-token":"session-proof", cookie: "multica_auth=session; unrelated=private"},
       body: body ? JSON.stringify(body) : undefined,
     });
   let allowed = true;
@@ -734,17 +734,21 @@ it("requires a fresh document ticket, deduplicates checkpoints and hides private
     if (String(url) === "https://go.example.test/api/me") return Response.json({id: user});
     if (String(url) === "https://go.example.test/api/docs/" + roomId + "/collab-ticket") {
       expect(headers.get("cookie")).toBe("multica_auth=session");
+      expect(headers.get("x-csrf-token")).toBe("session-proof");
       if (!allowed || headers.get("x-workspace-id") !== a) return new Response(null, {status: 403});
       return Response.json({enabled:true, token:"temporary", document});
     }
     expect(String(url)).toBe("https://collab.example.test/internal/checkpoint");
     expect(headers.has("cookie")).toBe(false);
+    expect(headers.has("x-csrf-token")).toBe(false);
     expect(headers.get("authorization")).toBe("Bearer temporary");
     expect(headers.get("x-document")).toBe(document);
     writes++;
     return Response.json({document, revision:9, bytes:42, stateSha256:"f".repeat(64), stateVectorHex:"0102"});
   });
   try {
+    const missing=send("GET"); missing.headers.delete("x-csrf-token");
+    expect((await primary.GET(missing)).status).toBe(403);
     expect((await primary.POST(send("POST", {...input, stateVectorHex:"0102"}))).status).toBe(400);
     expect((await primary.POST(send("POST", {...input, edges:[{from:"store",to:"store"}]}))).status).toBe(400);
     expect((await primary.POST(send("POST", input, b))).status).toBe(403);

@@ -47,6 +47,8 @@ export interface TestTableIssue {
 
 export class TestApiClient {
   private token: string | null = null;
+  private sessionCsrf: string | undefined;
+  getSessionCsrf() { return this.sessionCsrf; }
   private workspaceSlug: string | null = null;
   private workspaceId: string | null = null;
   private email: string | null = null;
@@ -98,6 +100,8 @@ export class TestApiClient {
       }
       const data = await verifyRes.json();
 
+      this.sessionCsrf = verifyRes.headers.getSetCookie()
+        .find(cookie => cookie.startsWith("multica_csrf_session="))?.split(";")[0]?.slice("multica_csrf_session=".length);
       this.token = data.token;
       this.email = email;
 

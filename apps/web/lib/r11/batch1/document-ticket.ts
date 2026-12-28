@@ -7,8 +7,11 @@ import { parseCookieHeader } from "../auth-guard";
 export async function documentTicket(request: Request, tenantId: string, roomId: string) {
   const cookies = request.headers.get("cookie");
   const user = parseCookieHeader(cookies, "multica_auth");
+  // Even a snapshot GET requests a new ticket via POST. The browser must
+  // present a CSRF proof. Only the Go API can verify its session binding.
+  const csrf = request.headers.get("x-csrf-token");
   if (
-    !user ||
+    !user || !csrf ||
     request.headers.has("x-api-key") ||
     request.headers.has("authorization") ||
     parseCookieHeader(cookies, "multica_session")
@@ -20,7 +23,7 @@ export async function documentTicket(request: Request, tenantId: string, roomId:
     method: "POST",
     redirect: "error",
     cache: "no-store",
-    headers: { cookie: "multica_auth=" + user, "x-workspace-id": tenantId },
+    headers: { cookie: "multica_auth=" + user, "x-workspace-id": tenantId, "x-csrf-token": csrf },
     signal: AbortSignal.any([request.signal, AbortSignal.timeout(1800)]),
   });
   if (!response.ok) return [401, 403, 404].includes(response.status) ? 403 : 503;
