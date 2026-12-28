@@ -249,7 +249,7 @@ export function createCollabServer(
         return send(response, 403, { error: "not authorized" });
       }
       try {
-        const snapshot = await store.checkpoint(access.document, access.actor);
+        const snapshot = await store.checkpoint(access.workspaceId, access.document, access.actor);
         if (!snapshot) return send(response, 409, { error: "pending edits" });
         if (access.expiresAt * 1000 <= Date.now()) return send(response, 401, { error: "ticket expired" });
         return send(response, 200, { ...snapshot, document: access.document });

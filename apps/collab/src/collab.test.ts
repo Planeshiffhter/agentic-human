@@ -178,6 +178,64 @@ async function internal(path: "write" | "edit" | "flush", body: unknown, name = 
 }
 
 describe("collaboration server", () => {
+  it("shares a pending save only within the same document, workspace and actor", async () => {
+    resetDoc("Shared checkpoint");
+    await connect(ada);
+    const pending = collab.store.checkpoint("ws", NAME, ada);
+    const same = collab.store.checkpoint("ws", NAME, { ...ada });
+    const other = collab.store.checkpoint("ws", NAME, bob);
+    const isolated = collab.store.checkpoint("ws2", NAME, ada);
+    expect(same).toBe(pending);
+    expect(other).not.toBe(pending);
+    expect(isolated).not.toBe(pending);
+    await expect(isolated).rejects.toThrow(NAME);
+    const [proof] = await Promise.all([pending, same, other]);
+    expect(proof?.stateSha256).toMatch(/^[a-f0-9]{64}$/);
+    const fresh = collab.store.checkpoint("ws", NAME, ada);
+    expect(fresh).not.toBe(pending);
+    expect(await fresh).toEqual(proof);
+  });
+
+  it("reads a current durable room without rewriting it and refuses another workspace", async () => {
+    resetDoc("Unloaded");
+    const first = await collab.store.checkpoint("ws", NAME, ada);
+    await waitFor(() => collab.server.hocuspocus.getDocumentsCount() === 0, 3000);
+    const open = vi.spyOn(collab.server.hocuspocus, "openDirectConnection");
+    try {
+      await expect(collab.store.checkpoint("wrong", NAME, ada)).rejects.toThrow(NAME);
+      expect(await collab.store.checkpoint("ws", NAME, ada)).toEqual(first);
+      expect(open).not.toHaveBeenCalled();
+      fake.revision++;
+      fake.content = "Changed externally";
+      const revised = await collab.store.checkpoint("ws", NAME, ada);
+      expect(open).toHaveBeenCalledOnce();
+      expect(revised?.revision).toBe(fake.revision);
+      expect(revised?.stateSha256).not.toBe(first?.stateSha256);
+    } finally {
+      open.mockRestore();
+    }
+  });
+
+  it("drops a failed checkpoint before a retry and captures the next edit", async () => {
+    resetDoc("Before");
+    const editor = await connect(ada);
+    const open = vi.spyOn(collab.server.hocuspocus, "openDirectConnection");
+    try {
+      open.mockImplementationOnce(() => { throw new Error("Unavailable"); });
+      const failed = collab.store.checkpoint("ws", NAME, ada);
+      expect(collab.store.checkpoint("ws", NAME, ada)).toBe(failed);
+      await expect(failed).rejects.toThrow("Unavailable");
+    } finally {
+      open.mockRestore();
+    }
+    const first = await collab.store.checkpoint("ws", NAME, ada);
+    typeInto(editor.document, 0, 6, " after");
+    await waitFor(() => fake.content === "Before after", 3000);
+    const second = await collab.store.checkpoint("ws", NAME, ada);
+    expect(second?.stateSha256).not.toBe(first?.stateSha256);
+    expect(second?.stateVectorHex).not.toBe(first?.stateVectorHex);
+  });
+
   it("keeps concurrent signed checkpoint controls on a single durable revision", async () => {
     resetDoc("Control workload");
     await connect(ada);
