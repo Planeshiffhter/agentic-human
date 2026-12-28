@@ -15,7 +15,11 @@ import { PgBatch10Repository, type Batch10FeatureKey } from "./repository";
 import { createBatch10RouteHandlers } from "./route-factory";
 
 const TEST_SECRET = "batch10-test-signing-secret-32bytes-minimum-key";
-const VALID_HASH = "a".repeat(64);
+const artifact = {
+  toolchain: "pnpm" as const, toolchainVersion: "10.28.2", target: "linux-x64",
+  inputDigest: "a".repeat(64), artifactBase64: "YWJj",
+  expectedContentHash: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+};
 
 function createTestAuthLookup(): AuthLookupPort {
   return {
@@ -162,19 +166,16 @@ describe("Batch 10 Domain & Route Handlers (R11-F46..F50)", () => {
       verifyPreviewGateSignature("tenant-alpha", mesh.previewUrl, mesh.authGateSignature, TEST_SECRET)
     ).toBe(true);
 
-    const cas = evaluateHermeticBuildCache(
-      {
-        toolchain: "pnpm",
-        artifactDigest: VALID_HASH,
-        expectedContentHash: VALID_HASH,
-        coldBuildMs: 100_000,
-        cachedBuildMs: 12_000,
-      },
-      "tenant-alpha"
-    );
+    const cas = evaluateHermeticBuildCache(artifact, "tenant-alpha");
     expect(cas.contentHashVerified).toBe(true);
-    expect(cas.speedupPercent).toBe(88);
-    expect(cas.slaMet).toBe(true);
+    expect(cas.size).toBe(3);
+    expect(evaluateHermeticBuildCache(artifact, "tenant-beta").casKey).not.toBe(cas.casKey);
+    for (const toolchain of ["bazel", "cargo", "pnpm"] as const) {
+      expect(evaluateHermeticBuildCache({ ...artifact, toolchain, toolchainVersion: "11" }, "tenant-alpha").casKey).not.toBe(cas.casKey);
+    }
+    for (const artifactBase64 of ["YWJk", "YWJj!", "", "YWI="]) {
+      expect(evaluateHermeticBuildCache({ ...artifact, artifactBase64 }, "tenant-alpha").contentHashVerified).toBe(false);
+    }
 
     const canvas = attestYjsSpecCanvasOp(
       {
@@ -225,11 +226,7 @@ describe("Batch 10 Domain & Route Handlers (R11-F46..F50)", () => {
         ],
       },
       f47: { prNumber: 47, sandboxId: "sb-1" },
-      f48: {
-        toolchain: "cargo",
-        artifactDigest: VALID_HASH,
-        expectedContentHash: VALID_HASH,
-      },
+      f48: artifact,
       f49: { canvasId: "c-1", actorId: "actor-admin", opSeq: 1 },
       f50: {
         prId: "pr-50",

@@ -1,3 +1,5 @@
+import { graphKey, queryGraph, readGraphBody } from "./graph";
+import { withR11Runtime } from "../runtime";
 import { performance } from "node:perf_hooks";
 import {
   createPgAuthLookup,
@@ -10,7 +12,7 @@ import { getR11PgExecutor } from "../db";
 import {
   BATCH13_FEATURE_META,
   Batch13PatchSchema,
-  Batch13ResilienceController,
+  type Batch13ResilienceController,
   buildBatch13CloudEvent,
   evaluateAdversarialCritic,
   evaluateCodebaseArchMap,
@@ -34,7 +36,6 @@ export interface Batch13RouteDeps {
   readonly resilience?: Batch13ResilienceController;
 }
 
-const defaultResilience = new Batch13ResilienceController();
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -51,7 +52,6 @@ async function getDefaultDeps(): Promise<Batch13RouteDeps> {
   return {
     repo: new PgBatch13Repository(db),
     authLookup: createPgAuthLookup(db),
-    resilience: defaultResilience,
   };
 }
 
@@ -147,23 +147,10 @@ function evaluateFeatureCreate(
         const evalResult = evaluateCodebaseArchMap(parsed.data, tenantId);
         return {
           ok: true,
-          idempotencyKey:
-            parsed.data.idempotencyKey ??
-            `f62-${parsed.data.commitSha.slice(0, 10)}-${evalResult.tenantGraphSha256.slice(0, 12)}`,
+          idempotencyKey: graphKey(parsed.data.repoSlug),
           status: "active",
-          payloadJson: {
-            repoSlug: parsed.data.repoSlug,
-            commitSha: parsed.data.commitSha,
-            indexerEngine: parsed.data.indexerEngine,
-            symbolEdges: parsed.data.symbolEdges,
-            ...evalResult,
-          },
-          slaSummary: {
-            nodeCount: evalResult.nodeCount,
-            edgeCount: evalResult.edgeCount,
-            hopLatencyMs: evalResult.hopLatencyMs,
-            slaCompliant: evalResult.slaCompliant,
-          },
+          payloadJson: { ...parsed.data, ...evalResult },
+          slaSummary: { ...evalResult, commitSha: parsed.data.commitSha },
         };
       }
       case "R11-F63": {
@@ -298,7 +285,13 @@ export function createBatch13RouteHandlers(
   featureId: Batch13FeatureId,
   injectedDeps?: Batch13RouteDeps
 ) {
+  if (injectedDeps) return makeHandlers(featureId, injectedDeps);
+  return withR11Runtime(featureId, makeHandlers(featureId));
+}
+
+function makeHandlers(featureId: Batch13FeatureId, injectedDeps?: Batch13RouteDeps) {
   const meta = BATCH13_FEATURE_META[featureId];
+  const graph = featureId === "R11-F62";
   const resolveDeps = async (): Promise<Batch13RouteDeps> =>
     injectedDeps ?? getDefaultDeps();
 
@@ -309,7 +302,7 @@ export function createBatch13RouteHandlers(
     | {
         readonly ok: true;
         readonly deps: Batch13RouteDeps;
-        readonly resilience: Batch13ResilienceController;
+        readonly resilience: Batch13ResilienceController | undefined;
         readonly resilienceKey: string;
         readonly tenantId: string;
         readonly actorId: string;
@@ -320,7 +313,7 @@ export function createBatch13RouteHandlers(
     const url = new URL(request.url);
     const targetTenantId =
       url.searchParams.get("tenantId") ??
-      request.headers.get("x-tenant-id") ??
+      request.headers.get("x-workspace-id") ??
       undefined;
 
     const auth = await enforceR11AuthGuard(request, {
@@ -333,10 +326,10 @@ export function createBatch13RouteHandlers(
       return { ok: false, response: auth.response };
     }
 
-    const resilience = deps.resilience ?? defaultResilience;
+    const resilience = deps.resilience;
     const resilienceKey = `${auth.principal.tenantId}:${featureId}`;
 
-    if (resilience.isCircuitOpen(resilienceKey)) {
+    if (resilience?.isCircuitOpen(resilienceKey)) {
       return {
         ok: false,
         response: jsonResponse(
@@ -351,7 +344,7 @@ export function createBatch13RouteHandlers(
       };
     }
 
-    if (!resilience.consumeRateLimit(resilienceKey)) {
+    if (resilience && !resilience.consumeRateLimit(resilienceKey)) {
       return {
         ok: false,
         response: jsonResponse(
@@ -379,22 +372,25 @@ export function createBatch13RouteHandlers(
   return {
     async GET(request: Request): Promise<Response> {
       const start = performance.now();
-      const gate = await runGuardAndResilience(request, "viewer");
+      const gate = await runGuardAndResilience(request, graph ? "member" : "viewer");
       if (!gate.ok) return gate.response;
 
       const { deps, resilience, resilienceKey, tenantId, actorId } = gate;
       try {
         const url = new URL(request.url);
+        if (graph && ["symbol", "repoSlug", "commitSha"].some(key => url.searchParams.has(key))) {
+          return await queryGraph(url.searchParams, deps.repo, tenantId, actorId);
+        }
         const limit = Number(url.searchParams.get("limit") ?? "50");
         const records = await deps.repo.listByTenant(featureId, tenantId, limit);
         const latencyMs = Number((performance.now() - start).toFixed(3));
-        resilience.recordSuccess(resilienceKey);
+        resilience?.recordSuccess(resilienceKey);
 
         await deps.repo.recordUsageLedger({
           tenantId,
           featureId,
           operation: "list",
-          units: 1,
+          units: graph ? 0 : 1,
           latencyMs,
           actorId,
           metadata: { count: records.length },
@@ -444,7 +440,7 @@ export function createBatch13RouteHandlers(
           records,
         });
       } catch (err) {
-        resilience.recordFailure(resilienceKey);
+        resilience?.recordFailure(resilienceKey);
         return jsonResponse(
           {
             error: {
@@ -459,13 +455,14 @@ export function createBatch13RouteHandlers(
 
     async POST(request: Request): Promise<Response> {
       const start = performance.now();
-      const gate = await runGuardAndResilience(request, "member");
+      const gate = await runGuardAndResilience(request, graph ? "admin" : "member");
       if (!gate.ok) return gate.response;
 
       const { deps, resilience, resilienceKey, tenantId, actorId } = gate;
       let rawBody: unknown;
       try {
-        rawBody = await request.json();
+        rawBody = graph ? await readGraphBody(request) : await request.json();
+        if (rawBody instanceof Response) return rawBody;
       } catch {
         return jsonResponse(
           {
@@ -487,28 +484,41 @@ export function createBatch13RouteHandlers(
         );
       }
 
+      const token = request.headers.get("idempotency-key")?.trim();
+      if (graph && !token) return jsonResponse({ error: "RETRY_KEY_REQUIRED" }, 400);
+      const idempotencyKey = graph ? evaluated.idempotencyKey : token || evaluated.idempotencyKey;
+      if (graph) evaluated.payloadJson.retry = canonicalChecksum({ token, actorId });
       try {
         const auditChecksum = canonicalChecksum({
           featureId,
           tenantId,
-          idempotencyKey: evaluated.idempotencyKey,
+          idempotencyKey,
           payloadJson: evaluated.payloadJson,
         });
-        const { record, replayed } = await deps.repo.createIdempotent(featureId, {
-          tenantId,
-          idempotencyKey: evaluated.idempotencyKey,
-          status: evaluated.status,
-          payloadJson: evaluated.payloadJson,
-          auditChecksum,
-        });
+        const incoming = { tenantId, idempotencyKey, status: evaluated.status, payloadJson: evaluated.payloadJson, auditChecksum };
+        const prior = graph ? await deps.repo.graph(tenantId, idempotencyKey, true) : null;
+        let result;
+        if (prior && prior.payloadJson.retry !== evaluated.payloadJson.retry) {
+          if (prior.version !== evaluated.payloadJson.expectedVersion || prior.payloadJson.commitSha === evaluated.payloadJson.commitSha) {
+            return jsonResponse({ error: "STALE_SNAPSHOT" }, 409);
+          }
+          const update = await deps.repo.updateOptimistic(featureId, { ...incoming, id: prior.id, expectedVersion: prior.version });
+          if (update.kind !== "ok") return jsonResponse({ error: "STALE_SNAPSHOT" }, 409);
+          result = { record: update.record, replayed: false };
+        } else {
+          if (graph && !prior && evaluated.payloadJson.expectedVersion !== 0) return jsonResponse({ error: "STALE_SNAPSHOT" }, 409);
+          result = await deps.repo.createIdempotent(featureId, incoming);
+        }
+        const { record, replayed } = result;
+        if (graph && replayed && record.auditChecksum !== auditChecksum) return jsonResponse({ error: "RETRY_CONFLICT" }, 409);
         const latencyMs = Number((performance.now() - start).toFixed(3));
-        resilience.recordSuccess(resilienceKey);
+        resilience?.recordSuccess(resilienceKey);
 
         await deps.repo.recordUsageLedger({
           tenantId,
           featureId,
           operation: "create",
-          units: 1,
+          units: replayed ? 0 : 1,
           latencyMs,
           actorId,
           metadata: { recordId: record.id, replayed, ...evaluated.slaSummary },
@@ -534,7 +544,7 @@ export function createBatch13RouteHandlers(
           replayed ? 200 : 201
         );
       } catch (err) {
-        resilience.recordFailure(resilienceKey);
+        resilience?.recordFailure(resilienceKey);
         return jsonResponse(
           {
             error: {
@@ -552,6 +562,7 @@ export function createBatch13RouteHandlers(
       const start = performance.now();
       const gate = await runGuardAndResilience(request, "member");
       if (!gate.ok) return gate.response;
+      if (graph) return jsonResponse({ error: "SUBMIT_VERSIONED_SNAPSHOT" }, 405);
 
       const { deps, resilience, resilienceKey, tenantId, actorId } = gate;
       let rawBody: unknown;
@@ -634,7 +645,7 @@ export function createBatch13RouteHandlers(
         }
 
         const latencyMs = Number((performance.now() - start).toFixed(3));
-        resilience.recordSuccess(resilienceKey);
+        resilience?.recordSuccess(resilienceKey);
 
         await deps.repo.recordUsageLedger({
           tenantId,
@@ -656,7 +667,7 @@ export function createBatch13RouteHandlers(
           record: updated.record,
         });
       } catch (err) {
-        resilience.recordFailure(resilienceKey);
+        resilience?.recordFailure(resilienceKey);
         return jsonResponse(
           {
             error: {
@@ -674,6 +685,7 @@ export function createBatch13RouteHandlers(
       const start = performance.now();
       const gate = await runGuardAndResilience(request, "admin");
       if (!gate.ok) return gate.response;
+      if (graph) return jsonResponse({ error: "SUBMIT_VERSIONED_SNAPSHOT" }, 405);
 
       const { deps, resilience, resilienceKey, tenantId, actorId } = gate;
       const url = new URL(request.url);
@@ -699,7 +711,7 @@ export function createBatch13RouteHandlers(
           );
         }
         const latencyMs = Number((performance.now() - start).toFixed(3));
-        resilience.recordSuccess(resilienceKey);
+        resilience?.recordSuccess(resilienceKey);
 
         await deps.repo.recordUsageLedger({
           tenantId,
@@ -719,7 +731,7 @@ export function createBatch13RouteHandlers(
           latencyMs,
         });
       } catch (err) {
-        resilience.recordFailure(resilienceKey);
+        resilience?.recordFailure(resilienceKey);
         return jsonResponse(
           {
             error: {

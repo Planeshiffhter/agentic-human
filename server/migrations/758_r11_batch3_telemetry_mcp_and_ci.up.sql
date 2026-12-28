@@ -15,9 +15,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_telemetry_slo_windows_f11 (
   CONSTRAINT uq_r11_f11_tenant_idem UNIQUE (tenant_id, idempotency_key)
 );
 
-CREATE INDEX IF NOT EXISTS idx_r11_f11_tenant_updated
-  ON agentic_human_telemetry_slo_windows_f11 (tenant_id, updated_at DESC);
-
 CREATE TABLE IF NOT EXISTS agentic_human_mcp_tool_invocations_f12 (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id TEXT NOT NULL,
@@ -30,9 +27,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_mcp_tool_invocations_f12 (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CONSTRAINT uq_r11_f12_tenant_idem UNIQUE (tenant_id, idempotency_key)
 );
-
-CREATE INDEX IF NOT EXISTS idx_r11_f12_tenant_updated
-  ON agentic_human_mcp_tool_invocations_f12 (tenant_id, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS agentic_human_cloudevents_outbox_f13 (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -47,9 +41,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_cloudevents_outbox_f13 (
   CONSTRAINT uq_r11_f13_tenant_idem UNIQUE (tenant_id, idempotency_key)
 );
 
-CREATE INDEX IF NOT EXISTS idx_r11_f13_tenant_updated
-  ON agentic_human_cloudevents_outbox_f13 (tenant_id, updated_at DESC);
-
 CREATE TABLE IF NOT EXISTS agentic_human_search_sync_checkpoints_f14 (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id TEXT NOT NULL,
@@ -62,9 +53,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_search_sync_checkpoints_f14 (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CONSTRAINT uq_r11_f14_tenant_idem UNIQUE (tenant_id, idempotency_key)
 );
-
-CREATE INDEX IF NOT EXISTS idx_r11_f14_tenant_updated
-  ON agentic_human_search_sync_checkpoints_f14 (tenant_id, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS agentic_human_ci_quality_snapshots_f15 (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -79,9 +67,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_ci_quality_snapshots_f15 (
   CONSTRAINT uq_r11_f15_tenant_idem UNIQUE (tenant_id, idempotency_key)
 );
 
-CREATE INDEX IF NOT EXISTS idx_r11_f15_tenant_updated
-  ON agentic_human_ci_quality_snapshots_f15 (tenant_id, updated_at DESC);
-
 CREATE TABLE IF NOT EXISTS agentic_human_batch3_usage_ledger (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id TEXT NOT NULL,
@@ -94,6 +79,3 @@ CREATE TABLE IF NOT EXISTS agentic_human_batch3_usage_ledger (
   audit_checksum TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-
-CREATE INDEX IF NOT EXISTS idx_r11_batch3_usage_tenant_feature
-  ON agentic_human_batch3_usage_ledger (tenant_id, feature_id, created_at DESC);

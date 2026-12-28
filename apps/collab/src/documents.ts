@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import * as Y from "yjs";
 import type { Document, Hocuspocus } from "@hocuspocus/server";
 import type { DocumentCodec, JSONContent } from "@multica/views/editor/schema/codec";
@@ -208,6 +208,32 @@ export class DocumentStore {
   }
 
   // ---- Server-side writes (agents, CLI, API) -------------------------------
+
+  /** Force a durable Yjs epoch, even when the Markdown has not changed.
+   * Take the proof inside the autosave queue and reject an edit racing I/O. */
+  async checkpoint(name: string, actor: Actor) {
+    const connection = await this.hocuspocus.openDirectConnection(name, { actor });
+    try {
+      return await this.exclusive(name, async () => {
+        const state = this.states.get(name);
+        const doc = connection.document;
+        if (!state || !doc) throw new GoneError(name);
+        state.stateBehind = true;
+        const revision = await this.persist(name, doc, state.dirty ? {} : { actor });
+        if (state.dirty || state.stateBehind) return null;
+        const bytes = Y.encodeStateAsUpdate(doc);
+        return {
+          revision,
+          stateVectorHex: Buffer.from(Y.encodeStateVector(doc)).toString("hex"),
+          stateSha256: createHash("sha256").update(bytes).digest("hex"),
+          bytes: bytes.byteLength,
+        };
+      });
+    } finally {
+      // Disconnect queues a store, so it must happen after the critical section.
+      await connection.disconnect();
+    }
+  }
 
   /** Persists pending editor changes now, so a reader sees the live text. */
   async flush(name: string): Promise<{ loaded: boolean; revision?: number }> {

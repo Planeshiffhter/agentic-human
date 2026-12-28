@@ -1,3 +1,4 @@
+import { withR11Runtime } from "../runtime";
 import { performance } from "node:perf_hooks";
 import {
   createPgAuthLookup,
@@ -10,7 +11,7 @@ import { getR11PgExecutor } from "../db";
 import {
   BATCH15_FEATURE_META,
   Batch15PatchSchema,
-  Batch15ResilienceController,
+  type Batch15ResilienceController,
   buildBatch15CloudEvent,
   evaluateChatSwarmBridge,
   evaluateDepMigrationSwarm,
@@ -34,7 +35,6 @@ export interface Batch15RouteDeps {
   readonly resilience?: Batch15ResilienceController;
 }
 
-const defaultResilience = new Batch15ResilienceController();
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -51,7 +51,6 @@ async function getDefaultDeps(): Promise<Batch15RouteDeps> {
   return {
     repo: new PgBatch15Repository(db),
     authLookup: createPgAuthLookup(db),
-    resilience: defaultResilience,
   };
 }
 
@@ -291,6 +290,11 @@ export function createBatch15Handlers(
   featureId: Batch15FeatureId,
   injectedDeps?: Batch15RouteDeps
 ) {
+  if (injectedDeps) return makeHandlers(featureId, injectedDeps);
+  return withR11Runtime(featureId, makeHandlers(featureId));
+}
+
+function makeHandlers(featureId: Batch15FeatureId, injectedDeps?: Batch15RouteDeps) {
   const meta = BATCH15_FEATURE_META[featureId];
 
   async function runGuardAndResilience(
@@ -300,7 +304,7 @@ export function createBatch15Handlers(
     | {
         readonly ok: true;
         readonly deps: Batch15RouteDeps;
-        readonly resilience: Batch15ResilienceController;
+        readonly resilience: Batch15ResilienceController | undefined;
         readonly resilienceKey: string;
         readonly tenantId: string;
         readonly actorId: string;
@@ -311,7 +315,7 @@ export function createBatch15Handlers(
     const url = new URL(request.url);
     const targetTenantId =
       url.searchParams.get("tenantId") ??
-      request.headers.get("x-tenant-id") ??
+      request.headers.get("x-workspace-id") ??
       request.headers.get("x-r11-workspace-id") ??
       undefined;
 
@@ -325,10 +329,10 @@ export function createBatch15Handlers(
       return { ok: false, response: auth.response };
     }
 
-    const resilience = deps.resilience ?? defaultResilience;
+    const resilience = deps.resilience;
     const resilienceKey = `${auth.principal.tenantId}:${featureId}`;
 
-    if (resilience.isCircuitOpen(resilienceKey)) {
+    if (resilience?.isCircuitOpen(resilienceKey)) {
       return {
         ok: false,
         response: jsonResponse(
@@ -343,7 +347,7 @@ export function createBatch15Handlers(
       };
     }
 
-    if (!resilience.consumeRateLimit(resilienceKey)) {
+    if (resilience && !resilience.consumeRateLimit(resilienceKey)) {
       return {
         ok: false,
         response: jsonResponse(
@@ -389,7 +393,7 @@ export function createBatch15Handlers(
             );
           }
           const latencyMs = Number((performance.now() - start).toFixed(3));
-          resilience.recordSuccess(resilienceKey);
+          resilience?.recordSuccess(resilienceKey);
           return jsonResponse({
             featureId,
             contract: meta.contract,
@@ -400,7 +404,7 @@ export function createBatch15Handlers(
 
         const records = await deps.repo.listByTenant(featureId, tenantId, 50);
         const latencyMs = Number((performance.now() - start).toFixed(3));
-        resilience.recordSuccess(resilienceKey);
+        resilience?.recordSuccess(resilienceKey);
 
         await deps.repo.recordUsageLedger({
           tenantId,
@@ -442,7 +446,7 @@ export function createBatch15Handlers(
           records,
         });
       } catch (err) {
-        resilience.recordFailure(resilienceKey);
+        resilience?.recordFailure(resilienceKey);
         return jsonResponse(
           {
             error: {
@@ -508,11 +512,12 @@ export function createBatch15Handlers(
         );
       }
 
+      const idempotencyKey = request.headers.get("idempotency-key")?.trim() || evaluated.idempotencyKey;
       try {
         const auditChecksum = canonicalChecksum({
           featureId,
           tenantId,
-          idempotencyKey: evaluated.idempotencyKey,
+          idempotencyKey,
           status: evaluated.status,
           payloadJson: evaluated.payloadJson,
         });
@@ -521,7 +526,7 @@ export function createBatch15Handlers(
           featureId,
           {
             tenantId,
-            idempotencyKey: evaluated.idempotencyKey,
+            idempotencyKey,
             status: evaluated.status,
             payloadJson: evaluated.payloadJson,
             auditChecksum,
@@ -529,13 +534,13 @@ export function createBatch15Handlers(
         );
 
         const latencyMs = Number((performance.now() - start).toFixed(3));
-        resilience.recordSuccess(resilienceKey);
+        resilience?.recordSuccess(resilienceKey);
 
         await deps.repo.recordUsageLedger({
           tenantId,
           featureId,
           operation: "create",
-          units: 1,
+          units: replayed ? 0 : 1,
           latencyMs,
           actorId,
           metadata: { recordId: record.id, replayed, ...evaluated.slaSummary },
@@ -561,7 +566,7 @@ export function createBatch15Handlers(
           replayed ? 200 : 201
         );
       } catch (err) {
-        resilience.recordFailure(resilienceKey);
+        resilience?.recordFailure(resilienceKey);
         return jsonResponse(
           {
             error: {
@@ -665,7 +670,7 @@ export function createBatch15Handlers(
         }
 
         const latencyMs = Number((performance.now() - start).toFixed(3));
-        resilience.recordSuccess(resilienceKey);
+        resilience?.recordSuccess(resilienceKey);
 
         await deps.repo.recordUsageLedger({
           tenantId,
@@ -687,7 +692,7 @@ export function createBatch15Handlers(
           record: updated.record,
         });
       } catch (err) {
-        resilience.recordFailure(resilienceKey);
+        resilience?.recordFailure(resilienceKey);
         return jsonResponse(
           {
             error: {
@@ -730,7 +735,7 @@ export function createBatch15Handlers(
           );
         }
         const latencyMs = Number((performance.now() - start).toFixed(3));
-        resilience.recordSuccess(resilienceKey);
+        resilience?.recordSuccess(resilienceKey);
 
         await deps.repo.recordUsageLedger({
           tenantId,
@@ -750,7 +755,7 @@ export function createBatch15Handlers(
           latencyMs,
         });
       } catch (err) {
-        resilience.recordFailure(resilienceKey);
+        resilience?.recordFailure(resilienceKey);
         return jsonResponse(
           {
             error: {

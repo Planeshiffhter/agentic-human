@@ -233,6 +233,30 @@ export function createCollabServer(
       send(response, 200, { ok: true, documents: server.hocuspocus.getDocumentsCount() });
       return true;
     }
+    if (url.pathname === "/internal/checkpoint") {
+      if (request.method !== "POST") return send(response, 405, { error: "method not allowed" });
+      let access;
+      try {
+        const auth = request.headers.authorization ?? "";
+        if (!auth.startsWith("Bearer ")) throw new Error("missing ticket");
+        access = verifyTicket(auth.slice(7), config.secret);
+      } catch {
+        return send(response, 401, { error: "invalid ticket" });
+      }
+      if (access.readOnly || !parseDocumentName(access.document) ||
+          access.workspaceId !== request.headers["x-workspace-id"] ||
+          access.document !== request.headers["x-document"]) {
+        return send(response, 403, { error: "not authorized" });
+      }
+      try {
+        const snapshot = await store.checkpoint(access.document, access.actor);
+        if (!snapshot) return send(response, 409, { error: "pending edits" });
+        if (access.expiresAt * 1000 <= Date.now()) return send(response, 401, { error: "ticket expired" });
+        return send(response, 200, { ...snapshot, document: access.document });
+      } catch {
+        return send(response, 503, { error: "checkpoint unavailable" });
+      }
+    }
     if (url.pathname === "/internal/revalidate") {
       if (request.method !== "POST") return send(response, 405, { error: "method not allowed" });
       if (!authorized(request)) return send(response, 401, { error: "unauthorized" });

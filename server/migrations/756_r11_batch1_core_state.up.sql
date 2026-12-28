@@ -14,8 +14,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_core_f01_state_f01 (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (tenant_id, idempotency_key)
 );
-CREATE INDEX IF NOT EXISTS idx_f01_tenant_updated
-  ON agentic_human_core_f01_state_f01 (tenant_id, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS agentic_human_core_f02_state_f02 (
   id TEXT PRIMARY KEY,
@@ -30,8 +28,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_core_f02_state_f02 (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (tenant_id, idempotency_key)
 );
-CREATE INDEX IF NOT EXISTS idx_f02_tenant_updated
-  ON agentic_human_core_f02_state_f02 (tenant_id, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS agentic_human_core_f02_usage_ledger (
   id TEXT PRIMARY KEY,
@@ -40,8 +36,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_core_f02_usage_ledger (
   units_consumed INTEGER NOT NULL CHECK (units_consumed >= 0),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-CREATE INDEX IF NOT EXISTS idx_f02_usage_tenant_created
-  ON agentic_human_core_f02_usage_ledger (tenant_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS agentic_human_core_f03_state_f03 (
   id TEXT PRIMARY KEY,
@@ -56,8 +50,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_core_f03_state_f03 (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (tenant_id, idempotency_key)
 );
-CREATE INDEX IF NOT EXISTS idx_f03_tenant_updated
-  ON agentic_human_core_f03_state_f03 (tenant_id, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS agentic_human_core_f04_state_f04 (
   id TEXT PRIMARY KEY,
@@ -73,8 +65,6 @@ CREATE TABLE IF NOT EXISTS agentic_human_core_f04_state_f04 (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (tenant_id, idempotency_key)
 );
-CREATE INDEX IF NOT EXISTS idx_f04_tenant_updated
-  ON agentic_human_core_f04_state_f04 (tenant_id, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS agentic_human_core_f05_state_f05 (
   id TEXT PRIMARY KEY,
@@ -90,5 +80,3 @@ CREATE TABLE IF NOT EXISTS agentic_human_core_f05_state_f05 (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (tenant_id, idempotency_key)
 );
-CREATE INDEX IF NOT EXISTS idx_f05_tenant_updated
-  ON agentic_human_core_f05_state_f05 (tenant_id, updated_at DESC);

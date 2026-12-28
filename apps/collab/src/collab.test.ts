@@ -178,6 +178,54 @@ async function internal(path: "write" | "edit" | "flush", body: unknown, name = 
 }
 
 describe("collaboration server", () => {
+  it("checkpoints converged offline edits and restores identical vectors on a fresh replica", async () => {
+    resetDoc("Base");
+    const a = await connect(ada);
+    const b = await connect(bob);
+    const left = new Y.Doc();
+    const right = new Y.Doc();
+    const original = Y.encodeStateAsUpdate(a.document);
+    Y.applyUpdate(left, original);
+    Y.applyUpdate(right, original);
+    typeInto(left, 0, 0, "alpha ");
+    typeInto(right, 0, 4, " beta");
+    Y.applyUpdate(a.document, Y.encodeStateAsUpdate(left));
+    Y.applyUpdate(b.document, Y.encodeStateAsUpdate(right));
+    left.destroy();
+    right.destroy();
+    await waitFor(() => markdown(a.document) === "alpha Base beta" && markdown(b.document) === "alpha Base beta");
+    const checkpoint = (port: number, workspace = "ws", document = NAME, token = ticket(ada)) =>
+      fetch("http://127.0.0.1:" + port + "/internal/checkpoint", {
+        method: "POST",
+        headers: { authorization: "Bearer " + token, "x-workspace-id": workspace, "x-document": document },
+      });
+    const port = collab.server.address.port;
+    expect((await checkpoint(port, "other")).status).toBe(403);
+    expect((await checkpoint(port, "ws", ISSUE_NAME)).status).toBe(403);
+    expect((await checkpoint(port, "ws", NAME, "invalid")).status).toBe(401);
+    const readOnly = signTicket({
+      document: NAME, workspaceId: "ws", actor: ada, readOnly: true, expiresAt: Math.floor(Date.now()/1000)+60,
+    }, SECRET);
+    expect((await checkpoint(port, "ws", NAME, readOnly)).status).toBe(403);
+    const result = await checkpoint(port);
+    expect(result.status).toBe(200);
+    const stamp = await result.json() as { revision: number; stateVectorHex: string; stateSha256: string };
+    expect(stamp.stateVectorHex).toBe(Buffer.from(Y.encodeStateVector(a.document)).toString("hex"));
+    expect(stamp.stateSha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(fake.content).toBe("alpha Base beta");
+    const replica = createCollabServer(
+      { port: 0, secret: SECRET, apiUrl, cdnDomain: "", storeDebounceMs: 100, storeMaxDebounceMs: 400 }, codec, silent,
+    );
+    await replica.server.listen(0);
+    try {
+      const restored = await checkpoint(replica.server.address.port);
+      expect(restored.status).toBe(200);
+      expect(await restored.json()).toEqual(stamp);
+    } finally {
+      await replica.server.destroy();
+    }
+  });
+
   it("syncs two editors typing in the same paragraph and credits both", async () => {
     resetDoc("Hello world\n\nSecond");
     const a = await connect(ada);

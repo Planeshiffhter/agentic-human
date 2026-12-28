@@ -1,5 +1,9 @@
 "use client";
 
+import { UnavailableBatch, useInstalledTabs } from "./installed-tabs";
+
+import { workspaceRequest } from "./workspace-request";
+
 import { useCallback, useEffect, useState } from "react";
 import type { Batch6FeatureKey, Batch6Record } from "@/lib/r11/batch6/repository";
 
@@ -96,23 +100,32 @@ const BATCH6_TABS: readonly FeatureTabMeta[] = [
 type LoadStatus = "loading" | "ready" | "error" | "degraded";
 
 export function Batch6Workbench() {
-  const [activeKey, setActiveKey] = useState<Batch6FeatureKey>("f26");
+  const { tabs, initial } = useInstalledTabs(BATCH6_TABS);
+  if (!initial) return <UnavailableBatch />;
+  return <InstalledWorkbench key={initial.endpoint} tabs={tabs} initial={initial} />;
+}
+
+function InstalledWorkbench({ tabs, initial }: {
+  readonly tabs: typeof BATCH6_TABS;
+  readonly initial: (typeof BATCH6_TABS)[number];
+}) {
+  const [activeKey, setActiveKey] = useState<Batch6FeatureKey>(initial.key);
   const [records, setRecords] = useState<readonly Batch6Record[]>([]);
   const [loadStatus, setLoadStatus] = useState<LoadStatus>("loading");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [payloadText, setPayloadText] = useState<string>(() =>
-    JSON.stringify(BATCH6_TABS[0]?.defaultPayload ?? {}, null, 2)
+    JSON.stringify(initial.defaultPayload ?? {}, null, 2)
   );
   const [submitting, setSubmitting] = useState(false);
 
-  const activeTab = BATCH6_TABS.find((t) => t.key === activeKey) ?? BATCH6_TABS[0]!;
+  const activeTab = tabs.find((t) => t.key === activeKey) ?? initial;
 
   const fetchRecords = useCallback(async (endpoint: string) => {
     setLoadStatus("loading");
     setErrorMessage(null);
     try {
-      const res = await fetch(endpoint, {
+      const res = await workspaceRequest(endpoint, {
         method: "GET",
         headers: { Accept: "application/json" },
         cache: "no-store",
@@ -146,7 +159,7 @@ export function Batch6Workbench() {
     setSuccessMessage(null);
     try {
       const parsed = JSON.parse(payloadText) as Record<string, unknown>;
-      const res = await fetch(activeTab.endpoint, {
+      const res = await workspaceRequest(activeTab.endpoint, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -174,7 +187,7 @@ export function Batch6Workbench() {
   async function handleBumpStatus(record: Batch6Record) {
     setErrorMessage(null);
     setSuccessMessage(null);
-    const res = await fetch(activeTab.endpoint, {
+    const res = await workspaceRequest(activeTab.endpoint, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -196,7 +209,7 @@ export function Batch6Workbench() {
   async function handleDelete(record: Batch6Record) {
     setErrorMessage(null);
     setSuccessMessage(null);
-    const res = await fetch(activeTab.endpoint, {
+    const res = await workspaceRequest(activeTab.endpoint, {
       method: "DELETE",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id: record.id }),
@@ -237,7 +250,7 @@ export function Batch6Workbench() {
       </header>
 
       <nav aria-label="Batch 6 Features" className="flex flex-wrap gap-2">
-        {BATCH6_TABS.map((tab) => (
+        {tabs.map((tab) => (
           <button
             key={tab.key}
             type="button"
