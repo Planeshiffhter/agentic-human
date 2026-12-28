@@ -290,6 +290,52 @@ it("checks CI quality on both routes and rolls back disputed receipts", async ()
   finally { await owner.query("UPDATE member SET role='owner' WHERE workspace_id=$1", [a]); }
 });
 
+it("checks Artifact provenance on both routes and rolls back disputed receipts", async () => {
+  const primary = await import("../app/api/v2/r11/ai-provenance/route");
+  const alias = await import("../app/api/v2/agentic_human/cryptographic-provenance-ai-code-sbom-attestation/route");
+  const ledger = "agentic_human_batch14_usage_ledger";
+  const table = "agentic_human_ai_provenances_f69";
+
+  const crypto = await import("node:crypto");
+  const pair = crypto.generateKeyPairSync("ed25519");
+  vi.stubEnv("R11_PROVENANCE_PRIVATE_KEY", pair.privateKey.export({ type: "pkcs8", format: "pem" }).toString());
+  const report = {
+    schemaVersion: 1, revision: "a".repeat(40), artifact: { revision: "a".repeat(40), path: "math.mjs",
+      bytes: "ZXhwb3J0IGNvbnN0IHggPSAxOwpleHBvcnQgY29uc3QgeSA9IDI7Cg==",
+      sha256: "ce762e375989b96dce8b33cdbb9abe355a86b018515fcfc770f9416b19712a24" },
+    components: [{ name: "sample", version: "1.0" }],
+    attribution: [{ start: 1, end: 1, author: "human" }, { start: 2, end: 2, author: "ai", model: "tool-v1" }],
+  };
+  const send = (value: unknown = report, key = "release-69", workspace = a) => request("POST", value, workspace, key);
+  expect((await primary.POST(send({ ...report, invalid:true }))).status).toBe(400);
+  expect((await alias.POST(send({ ...report, revision: "d".repeat(40) }))).status).toBe(409);
+  const replies = await Promise.all([primary.POST(send()), alias.POST(send())]);
+  expect(replies.map(r => r.status).sort()).toEqual([200, 201]);
+  const result = await replies[0]!.json();
+  expect(result.record.payload.revision).toEqual(report.revision);
+  expect((await replies[1]!.json()).record.id).toBe(result.record.id);
+  expect((await owner.query("SELECT count(*)::int AS n FROM " + ledger + " WHERE tenant_id=$1 AND feature_id=$2 AND operation='POST'", [a, "R11-F69"])).rows[0].n).toBe(1);
+  expect((await (await alias.GET(request("GET", undefined, b))).json()).records).toEqual([]);
+  const stream = request("GET");
+  stream.headers.set("accept", "text/event-stream");
+  expect(await (await primary.GET(stream)).text()).toContain(result.record.id);
+  expect((await primary.PATCH(request("PATCH", { id: result.record.id, expectedVersion: 1, status: "passed" }))).status).toBe(409);
+  expect((await alias.DELETE(request("DELETE", { id: result.record.id }))).status).toBe(409);
+  expect(result.record.status).toBe("signed");
+  const { statementBase64, signature } = result.record.payload;
+  expect(crypto.verify(null, Buffer.from(statementBase64, "base64"), pair.publicKey, Buffer.from(signature, "base64"))).toBe(true);
+  expect((await primary.POST(send({ ...report, components: [] }))).status).toBe(409);
+  expect(JSON.stringify(result)).not.toContain(report.artifact.bytes);
+  await owner.query("REVOKE INSERT ON " + ledger + " FROM " + role);
+  try {
+    expect((await alias.POST(send(report, "reverted-69"))).status).toBe(503);
+    expect((await owner.query("SELECT id FROM " + table + " WHERE tenant_id=$1 AND idempotency_key=$2", [a, "reverted-69"])).rows).toEqual([]);
+  } finally { await owner.query("GRANT INSERT ON " + ledger + " TO " + role); }
+  await owner.query("UPDATE member SET role='member' WHERE workspace_id=$1", [a]);
+  try { expect((await primary.POST(send())).status).toBe(403); }
+  finally { await owner.query("UPDATE member SET role='owner' WHERE workspace_id=$1", [a]); }
+});
+
 it("checks Repository evaluation on both routes and rolls back disputed receipts", async () => {
   const primary = await import("../app/api/v2/r11/swebench-eval/route");
   const alias = await import("../app/api/v2/agentic_human/continuous-repo-specific-swe-bench-eval-harness/route");

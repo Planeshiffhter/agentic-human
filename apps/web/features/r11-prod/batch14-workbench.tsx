@@ -81,20 +81,7 @@ const FEATURE_TABS: readonly FeatureTabConfig[] = [
     aliasEndpoint:
       "/api/v2/agentic_human/cryptographic-provenance-ai-code-sbom-attestation",
     slaHint: "100% signed PRs · SLSA L3 in-toto + rebase-safe commit trailer",
-    defaultPayload: JSON.stringify(
-      {
-        repoSlug: "Planeshiffhter/agentic-human",
-        prNumber: 77,
-        commitSha: "0123456789abcdef",
-        modelId: "qwen3-coder-30b-a3b",
-        aiLinesAdded: 140,
-        humanLinesAdded: 60,
-        slsaLevel: "L3",
-        sbomDependenciesCount: 38,
-      },
-      null,
-      2
-    ),
+    defaultPayload: "",
   },
   {
     id: "R11-F70",
@@ -175,6 +162,7 @@ function InstalledWorkbench({ tabs, initial }: {
   }, []);
 
   useEffect(() => {
+    if (activeTab.id === "R11-F69") return;
     if (activeTab.id === "R11-F67") return;
     setPayloadText(activeTab.defaultPayload);
     setSuccessMessage(null);
@@ -317,7 +305,8 @@ function InstalledWorkbench({ tabs, initial }: {
           </div>
         </div>
 
-        {activeTab.id === "R11-F67" ? <ReleaseReport onHealth={setHealth} title="Repository evaluation" endpoint={activeTab.endpoint} instructions="Create a pinned evaluation with scripts/r11-swebench-eval.mjs. Upload the same versioned corpus for each model comparison. Review the test counts and timeouts." /> :
+        {activeTab.id === "R11-F69" ? <ReleaseReport onHealth={setHealth} title="Artifact provenance" endpoint={activeTab.endpoint} instructions="Prepare a pinned source report with scripts/r11-ai-provenance.mjs. Check the signed receipt against an independently trusted public key before release." /> :
+        activeTab.id === "R11-F67" ? <ReleaseReport onHealth={setHealth} title="Repository evaluation" endpoint={activeTab.endpoint} instructions="Create a pinned evaluation with scripts/r11-swebench-eval.mjs. Upload the same versioned corpus for each model comparison. Review the test counts and timeouts." /> :
         activeTab.id === "R11-F66" ? <FiniteContract endpoint={activeTab.endpoint} /> : <>
         <div className="rounded-lg border border-border bg-card p-4">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">

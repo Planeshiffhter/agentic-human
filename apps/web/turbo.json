@@ -4,7 +4,13 @@
     "test": {
       // app/font-stacks, text-contrast and brand-variant-cascade read Desktop's
       // stylesheet and scan its sources; web does not depend on Desktop.
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/desktop/src/**/*.{ts,tsx,css}"]
+      // The PR signing test runs the same Git inventory producer as the CLI.
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/desktop/src/**/*.{ts,tsx,css}",
+        "$TURBO_ROOT$/scripts/r11-pr-provenance.mjs",
+        "$TURBO_ROOT$/scripts/r11-trial.mjs"
+      ]
     }
   }
 }

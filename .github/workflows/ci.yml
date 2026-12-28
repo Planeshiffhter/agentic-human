@@ -415,6 +415,9 @@ jobs:
       - name: Start the API and the web app
         run: |
           (cd server && nohup ./bin/server > "$RUNNER_TEMP/api.log" 2>&1 &)
+          # Generate an ephemeral key for this run's provenance checks.
+          R11_PROVENANCE_PRIVATE_KEY="$(openssl genpkey -algorithm ED25519)"
+          export R11_PROVENANCE_PRIVATE_KEY
           export R11_SIGNING_SECRET="$(openssl rand -hex 32)"
           export R11_REDIS_URL=redis://127.0.0.1:6379
           (cd apps/web && PORT=3000 REMOTE_API_URL=http://localhost:8080 nohup node_modules/.bin/next start --port 3000 > "$RUNNER_TEMP/web.log" 2>&1 &)
