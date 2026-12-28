@@ -66,7 +66,7 @@ export function Checkpoints({ endpoint }: { endpoint: string }) {
         <input
           aria-label="Document ID"
           disabled={busy}
-          className="min-w-72 rounded border px-3 py-2"
+          className="min-w-72 rounded-md border px-3 py-2"
           required
           value={room}
           placeholder="Document ID"
