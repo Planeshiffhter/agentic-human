@@ -1,3 +1,8 @@
+import { exportReceipt, type ExportSettings } from "./collector";
+import { recordFailure } from "../admission";
+import { requestScope } from "../db";
+import { canonicalChecksum } from "../crypto";
+import { z } from "zod";
 import { readArtifact } from "../release-artifact";
 import { withR11Runtime } from "../runtime";
 import { randomUUID } from "node:crypto";
@@ -33,6 +38,7 @@ import {
 import { PgBatch3Repository, type Batch3FeatureKey } from "./repository";
 
 export interface Batch3HandlerDeps {
+  readonly collector?: ExportSettings;
   readonly repo: PgBatch3Repository;
   readonly authLookup: AuthLookupPort;
   readonly signingSecret: string;
@@ -75,6 +81,8 @@ function computeEnrichedPayload(
       ok: true,
       status: sample.sloBreached ? "alerting" : sample.sampled ? "sampled" : "dropped",
       payload: {
+        schemaVersion: 1, inputDigest:canonicalChecksum(parsed.data),
+        metricsSent:false,traceSent:false,exported:false,
         traceId: parsed.data.traceId,
         serviceName: parsed.data.serviceName,
         latencyMs: parsed.data.latencyMs,
@@ -262,7 +270,8 @@ function makeHandlers(feature: Batch3FeatureKey, depsOverride?: Batch3HandlerDep
       );
     }
 
-    const rows = await deps.repo.listByTenant(feature, tenantId);
+    const rows = feature==="f11"&&url.searchParams.get("pending")==="1"
+      ? await deps.repo.pendingWindows(tenantId) : await deps.repo.listByTenant(feature, tenantId);
     const records = feature === "f15" ? rows.filter(r => typeof r.payload.inputDigest === "string").slice(0, 20) : rows;
     const latencyMs = measureLatencyMs(startMs);
     await deps.repo.appendUsageLedger({
@@ -270,7 +279,7 @@ function makeHandlers(feature: Batch3FeatureKey, depsOverride?: Batch3HandlerDep
       featureId: meta.featureId,
       actorId,
       operation: "GET",
-      unitsConsumed: 1,
+      unitsConsumed: feature==="f11"?0:1,
       latencyMs,
       recordId: null,
     });
@@ -342,6 +351,11 @@ function makeHandlers(feature: Batch3FeatureKey, depsOverride?: Batch3HandlerDep
     const idempotencyKey = request.headers.get("idempotency-key")?.trim() || `auto-${randomUUID()}`;
     const isDegraded = deps.resilience?.isDegraded(tenantId) ?? false;
 
+    if(feature==="f11"){
+      if(!/^[!-~]{1,256}$/.test(request.headers.get("idempotency-key")?.trim()??""))return createNoStoreJsonResponse({error:{code:"MISSING_KEY"}},400);
+      const prior=await deps.repo.findByIdempotencyKey(feature,tenantId,idempotencyKey);
+      if(!prior&&!await deps.repo.canQueueWindow(tenantId))return createNoStoreJsonResponse({error:{code:"BUFFER_FULL"}},429,{"retry-after":"15"});
+    }
     const { record, replayed } = await deps.repo.create(feature, {
       tenantId,
       idempotencyKey,
@@ -352,11 +366,11 @@ function makeHandlers(feature: Batch3FeatureKey, depsOverride?: Batch3HandlerDep
       },
     });
 
-    if (feature === "f15" && replayed && computed.payload.inputDigest !== record.payload.inputDigest) {
+    if ((feature === "f15" || feature==="f11") && replayed && computed.payload.inputDigest !== record.payload.inputDigest) {
       return createNoStoreJsonResponse({ error: { code: "IDEMPOTENCY_CONFLICT" } }, 409);
     }
     const latencyMs = measureLatencyMs(startMs);
-    if (feature !== "f15" || !replayed) await deps.repo.appendUsageLedger({
+    if ((feature !== "f15" && feature!=="f11") || !replayed) await deps.repo.appendUsageLedger({
       tenantId,
       featureId: meta.featureId,
       actorId,
@@ -390,11 +404,36 @@ function makeHandlers(feature: Batch3FeatureKey, depsOverride?: Batch3HandlerDep
     const startMs = performance.now();
     const deps = await getDeps();
     const auth = await enforceR11AuthGuard(request, {
-      requiredRole: "member",
+      requiredRole: feature==="f11"?"admin":"member",
       lookup: deps.authLookup,
       signingSecret: deps.signingSecret,
     });
     if (!auth.ok) return auth.response;
+  if (feature === "f11") {
+      const operation = z.strictObject({schemaVersion:z.literal(1),id:z.uuid(),expectedVersion:z.number().int().positive(),sink:z.enum(["metrics","traces"])});
+      const input=operation.safeParse(await request.json().catch(()=>null));
+      if(!input.success)return createNoStoreJsonResponse({error:{code:"INVALID_EXPORT"}},400);
+      const {tenantId}=auth.principal;
+      const {id,expectedVersion,sink}=input.data;
+      const row=await deps.repo.lockWindow(tenantId,id);
+      if(!row||row.tenantId!==tenantId||row.payload.schemaVersion!==1)return createNoStoreJsonResponse({error:{code:"NOT_FOUND"}},404);
+      if(row.version!==expectedVersion)return createNoStoreJsonResponse({error:{code:"VERSION_CONFLICT"}},409);
+      const {payload,version,idempotencyKey,status}=row;
+      if(row.auditChecksum!==canonicalChecksum({tenantId,idempotencyKey,status,payload,version}))return createNoStoreJsonResponse({error:{code:"INVALID_WINDOW"}},409);
+      const field=sink==="metrics"?"metricsSent":"traceSent";
+      if(payload[field]===true)return createNoStoreJsonResponse({record:row,tenantId,replayed:true},200);
+      if(sink==="traces"&&!payload.sampled)return createNoStoreJsonResponse({error:{code:"NOT_SAMPLED"}},409);
+      const sent=await exportReceipt(row,sink,request.signal,deps.collector).catch(()=>false);
+      if(!sent){
+        const key=requestScope.getStore()?.admissionKey;
+        if(key)await recordFailure(key);
+        return createNoStoreJsonResponse({error:{code:"OWN14_PROVIDER_UNAVAILABLE",retryable:true,degraded_fallback_used:true,correlation_id:randomUUID()}},503,{"retry-after":"15"});
+      }
+      const exported=(sink==="metrics"||payload.metricsSent===true)&&(sink==="traces"||!payload.sampled||payload.traceSent===true);
+      const updated=await deps.repo.updateWithOptimisticLock("f11",{tenantId,id,expectedVersion,status,payloadPatch:{[field]:true,exported}});
+      if(!updated.ok)return createNoStoreJsonResponse({error:{code:"VERSION_CONFLICT"}},409);
+      return createNoStoreJsonResponse({tenantId,record:updated.record,replayed:false},200);
+    }
     if (feature === "f15") return createNoStoreJsonResponse({ error: { code: "IMMUTABLE_REPORT" } }, 409);
 
     const { tenantId, actorId } = auth.principal;
@@ -494,6 +533,7 @@ function makeHandlers(feature: Batch3FeatureKey, depsOverride?: Batch3HandlerDep
       signingSecret: deps.signingSecret,
     });
     if (!auth.ok) return auth.response;
+    if (feature==="f11") return createNoStoreJsonResponse({error:{code:"IMMUTABLE_WINDOW"}},409);
     if (feature === "f15") return createNoStoreJsonResponse({ error: { code: "IMMUTABLE_REPORT" } }, 409);
 
     const { tenantId, actorId } = auth.principal;

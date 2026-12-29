@@ -1,3 +1,6 @@
+import { createServer } from "node:http";
+import * as telemetry from "../app/api/v2/r11/telemetry-slo/route";
+import * as telemetryAlias from "../app/api/v2/agentic_human/r07-telemetry-error-usage-metering-hook/route";
 import * as replay from "../app/api/v2/r11/execution-replay/route";
 import * as replayAlias from "../app/api/v2/agentic_human/agent-execution-replay-audit-trail/route";
 import { randomUUID } from "node:crypto";
@@ -711,3 +714,58 @@ it("serializes replay appends across both route names and rejects forged, stale 
     await fresh.end();
   }
 });
+
+it("pins OTLP acknowledgements to one window version and bills one operation after retries", async()=>{
+ const tokenForCollector=randomUUID();
+ const received:{path:string;key:string;body:string}[]=[];
+ const collector=createServer(async(req,res)=>{
+   if(req.headers.authorization!=="Bearer "+tokenForCollector){res.writeHead(403).end();return}
+   let body="";
+   for await(const part of req)body+=part;
+   received.push({path:req.url!,key:String(req.headers["idempotency-key"]),body});
+   if(received.length===1){res.writeHead(503).end();return}
+   res.setHeader("content-type","application/json");
+   res.end("{}");
+ });
+ await new Promise<void>(resolve=>collector.listen(0,"127.0.0.1",resolve));
+ const address=collector.address();
+ if(!address||typeof address==="string")throw Error("No port");
+ vi.stubEnv("R11_R07_ORIGIN","http://127.0.0.1:"+address.port);
+ vi.stubEnv("R11_R07_TOKEN",tokenForCollector);
+ const traceId=randomUUID().replaceAll("-","");
+ const payload={schemaVersion:1,traceId,serviceName:"workbench",latencyMs:124,headSampleRate:0,isError:true};
+ const usage=async()=>(await owner.query("SELECT count(*)::int n,sum(units_consumed)::int units FROM agentic_human_batch3_usage_ledger WHERE tenant_id=$1 AND feature_id='R11-F11' AND operation='POST'",[a])).rows[0];
+ try{
+  const [first,replay]=await Promise.all([telemetry.POST(request("POST",payload,a,"otlp")),telemetryAlias.POST(request("POST",payload,a,"otlp"))]);
+  expect([first.status,replay.status].sort()).toEqual([200,201]);
+  const {record}=await first.json();
+  expect((await replay.json()).record.id).toBe(record.id);
+  expect(record.payload.sampleReason).toBe("tail_error");
+  expect((await telemetry.POST(request("POST",{...payload,latencyMs:125},a,"otlp"))).status).toBe(409);
+  expect((await (await telemetry.GET(request("GET",undefined,b))).json()).records).toEqual([]);
+  const metrics={schemaVersion:1,id:record.id,sink:"metrics",expectedVersion:1};
+  expect((await telemetry.PATCH(request("PATCH",metrics,b))).status).toBe(404);
+  expect((await telemetry.PATCH(request("PATCH",metrics))).status).toBe(503);
+  expect(await usage()).toEqual({n:1,units:1});
+  const [success,stale]=await Promise.all([telemetry.PATCH(request("PATCH",metrics)),telemetryAlias.PATCH(request("PATCH",metrics))]);
+  expect([success.status,stale.status].sort()).toEqual([200,409]);
+  expect(received).toHaveLength(2);
+  expect(received[0]).toEqual(received[1]);
+  expect(received[0]?.body).toContain(traceId);
+  expect(received[0]?.path).toBe("/v1/metrics");
+  const trace=await telemetryAlias.PATCH(request("PATCH",{...metrics,sink:"traces",expectedVersion:2}));
+  expect(trace.status).toBe(200);
+  expect((await trace.json()).record.payload.exported).toBe(true);
+  expect(received[2]?.path).toBe("/v1/traces");
+  expect(received[2]?.body).toContain(traceId);
+  expect((await telemetry.PATCH(request("PATCH",{...metrics,expectedVersion:3}))).status).toBe(200);
+  expect(received).toHaveLength(3);
+  expect((await telemetry.DELETE(request("DELETE",{id:record.id}))).status).toBe(409);
+  await owner.query("REVOKE INSERT ON agentic_human_batch3_usage_ledger FROM "+role);
+  try{
+    expect((await telemetry.POST(request("POST",payload,a,"roll-back"))).status).toBe(503);
+  }finally{await owner.query("GRANT INSERT ON agentic_human_batch3_usage_ledger TO "+role)}
+  expect((await owner.query("SELECT count(*)::int n FROM agentic_human_telemetry_slo_windows_f11 WHERE tenant_id=$1",[a])).rows[0].n).toBe(1);
+  expect(await usage()).toEqual({n:1,units:1});
+ }finally{collector.closeAllConnections();collector.close()}
+},15000);

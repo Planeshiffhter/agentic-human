@@ -68,8 +68,9 @@ export const BATCH3_FEATURES: Readonly<Record<Batch3FeatureKey, Batch3FeatureMet
 };
 
 export const F11CreateSchema = z.object({
-  traceId: z.string().min(4).max(128),
-  serviceName: z.string().min(1).max(120),
+  schemaVersion: z.literal(1).default(1),
+  traceId: z.string().regex(/^[a-zA-Z0-9_-]{4,128}$/),
+  serviceName: z.string().regex(/^[a-zA-Z0-9_.-]{1,120}$/),
   latencyMs: z.number().min(0).max(600_000),
   sloLatencyThresholdMs: z.number().min(1).max(600_000).default(250),
   isError: z.boolean().default(false),
@@ -77,7 +78,7 @@ export const F11CreateSchema = z.object({
   costAnomalyThresholdUsd: z.number().min(0.0001).max(10_000).default(1),
   headSampleRate: z.number().min(0).max(1).default(0.1),
   status: z.enum(["active", "sampled", "dropped", "alerting"]).default("active"),
-});
+}).strict();
 
 export const F12CreateSchema = z.object({
   toolName: z.string().min(1).max(120),
@@ -214,7 +215,7 @@ export function evaluateAdaptiveTelemetrySample(input: {
     return { sampled: true, reason: "tail_cost_anomaly", sloBreached };
   }
   const hashHex = sha256Hex(input.traceId);
-  const bucket = parseInt(hashHex.slice(0, 8), 16) / 0xffffffff;
+  const bucket = parseInt(hashHex.slice(0, 8), 16) / 0x100000000;
   const sampled = bucket < input.headSampleRate;
   return {
     sampled,

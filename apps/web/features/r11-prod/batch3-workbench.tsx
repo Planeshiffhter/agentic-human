@@ -1,5 +1,6 @@
 "use client";
 
+import { TelemetryPanel } from "./telemetry-panel";
 import { ReleaseReport } from "./release-report";
 import { UnavailableBatch, useInstalledTabs } from "./installed-tabs";
 
@@ -129,7 +130,7 @@ function InstalledWorkbench({ tabs, initial }: {
   const currentTab = tabs.find((t) => t.key === activeTab) ?? initial;
 
   const loadRecords = useCallback(async () => {
-    if (currentTab.key === "f15") return;
+    if (currentTab.key === "f11" || currentTab.key === "f15") return;
     setLoading(true);
     setError(null);
     try {
@@ -260,7 +261,7 @@ function InstalledWorkbench({ tabs, initial }: {
             Workspace telemetry, integration checks and release reports.
           </p>
         </div>
-        {currentTab.key !== "f15" && <div className="flex items-center gap-2 text-xs">
+        {currentTab.key !== "f11" && currentTab.key !== "f15" && <div className="flex items-center gap-2 text-xs">
           <span
             data-testid="health-badge"
             className={
@@ -298,7 +299,7 @@ function InstalledWorkbench({ tabs, initial }: {
         ))}
       </nav>
 
-      {currentTab.key === "f15" ? <ReleaseReport title="CI quality" endpoint={currentTab.endpoint}
+      {currentTab.key === "f11" ? <TelemetryPanel endpoint={currentTab.endpoint} /> : currentTab.key === "f15" ? <ReleaseReport title="CI quality" endpoint={currentTab.endpoint}
         instructions="Use scripts/r11-quality.mjs with the Vitest, contract, isolation and load files. All tests must pass in under 8 minutes. p95 must be at most 250 ms and errors at most 1%." /> : <>
       <div className="flex flex-wrap items-center gap-2 rounded-lg border p-3">
         <label htmlFor="batch3-label-input" className="sr-only">
