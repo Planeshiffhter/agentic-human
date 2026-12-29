@@ -1,3 +1,4 @@
+import { searchHandlers } from "./search-handlers";
 import { readArtifact } from "../release-artifact";
 import { withR11Runtime } from "../runtime";
 import { randomUUID } from "node:crypto";
@@ -17,14 +18,12 @@ import {
   type Batch3ResilienceController,
   buildBatch3CloudEvent,
   buildBatch3SseStream,
-  computeHybridSearchRrf,
   computeOutboxPartition,
   evaluateQuality,
   evaluateAdaptiveTelemetrySample,
   F11CreateSchema,
   F12CreateSchema,
   F13CreateSchema,
-  F14CreateSchema,
   F15CreateSchema,
   signWorkflowOutboxPayload,
   validateMcpToolParams,
@@ -177,34 +176,6 @@ function computeEnrichedPayload(
     };
   }
 
-  if (feature === "f14") {
-    const parsed = F14CreateSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return {
-        ok: false,
-        statusCode: 400,
-        code: "VALIDATION_ERROR",
-        message: parsed.error.issues[0]?.message ?? "Invalid R11-F14 payload",
-      };
-    }
-    const ranked = computeHybridSearchRrf({
-      queryText: parsed.data.queryText,
-      queryVector: parsed.data.queryVector,
-      documents: parsed.data.documents,
-      topK: parsed.data.topK,
-    });
-    return {
-      ok: true,
-      status: parsed.data.status,
-      payload: {
-        queryText: parsed.data.queryText,
-        topK: parsed.data.topK,
-        documentCount: parsed.data.documents.length,
-        results: ranked,
-      },
-    };
-  }
-
   const parsed = F15CreateSchema.safeParse(rawBody);
   if (!parsed.success) {
     return {
@@ -234,6 +205,8 @@ function makeHandlers(feature: Batch3FeatureKey, depsOverride?: Batch3HandlerDep
     if (depsOverride) return depsOverride;
     return resolveDefaultDeps();
   }
+
+  if(feature==="f14")return searchHandlers(getDeps);
 
   async function GET(request: Request): Promise<Response> {
     const startMs = performance.now();

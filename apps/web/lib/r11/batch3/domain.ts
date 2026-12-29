@@ -98,18 +98,10 @@ export const F13CreateSchema = z.object({
   status: z.enum(["active", "enqueued", "delivered", "retrying"]).default("enqueued"),
 });
 
-export const HybridDocSchema = z.object({
-  id: z.string().min(1).max(128),
-  text: z.string().min(1).max(4000),
-  vector: z.array(z.number()).min(1).max(64),
-});
-
-export const F14CreateSchema = z.object({
-  queryText: z.string().min(1).max(1000),
-  queryVector: z.array(z.number()).min(1).max(64),
-  documents: z.array(HybridDocSchema).min(1).max(50),
-  topK: z.number().int().min(1).max(50).default(10),
-  status: z.enum(["active", "indexed", "completed"]).default("completed"),
+export const F14CreateSchema=z.strictObject({
+  schemaVersion:z.literal(1),
+  queryText:z.string().trim().min(1).max(1000),
+  topK:z.number().int().min(1).max(50).default(10)
 });
 
 const contract = z.record(z.string().regex(/^[a-zA-Z0-9_./:{}-]{1,120}$/), z.string().trim().min(1).max(128))
@@ -272,96 +264,6 @@ export function signWorkflowOutboxPayload(
   signingSecret: string
 ): string {
   return hmacSha256Hex(`${tenantId}:${eventId}:${eventType}`, signingSecret);
-}
-
-/**
- * R11-F14: Hybrid BM25 lexical + cosine vector similarity fused with RRF.
- */
-function tokenize(text: string): string[] {
-  return text
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, " ")
-    .split(/\s+/)
-    .filter((t) => t.length > 0);
-}
-
-function cosineSimilarity(a: readonly number[], b: readonly number[]): number {
-  const len = Math.min(a.length, b.length);
-  let dot = 0;
-  let normA = 0;
-  let normB = 0;
-  for (let i = 0; i < len; i += 1) {
-    const va = a[i] ?? 0;
-    const vb = b[i] ?? 0;
-    dot += va * vb;
-    normA += va * va;
-    normB += vb * vb;
-  }
-  const denom = Math.sqrt(normA) * Math.sqrt(normB);
-  return denom === 0 ? 0 : dot / denom;
-}
-
-export function computeHybridSearchRrf(input: {
-  readonly queryText: string;
-  readonly queryVector: readonly number[];
-  readonly documents: readonly {
-    readonly id: string;
-    readonly text: string;
-    readonly vector: readonly number[];
-  }[];
-  readonly topK: number;
-  readonly rrfK?: number;
-}): readonly {
-  readonly id: string;
-  readonly lexicalScore: number;
-  readonly vectorScore: number;
-  readonly rrfScore: number;
-}[] {
-  const k = input.rrfK ?? 60;
-  const queryTerms = Array.from(new Set(tokenize(input.queryText)));
-
-  const lexicalScored = input.documents
-    .map((doc) => {
-      const tokens = tokenize(doc.text);
-      const docLen = Math.max(1, tokens.length);
-      let bm25 = 0;
-      for (const term of queryTerms) {
-        const tf = tokens.filter((t) => t === term).length;
-        if (tf > 0) {
-          bm25 += (tf * (1.2 + 1)) / (tf + 1.2 * (0.25 + 0.75 * (docLen / 10)));
-        }
-      }
-      return { id: doc.id, score: Math.round(bm25 * 10000) / 10000 };
-    })
-    .sort((a, b) => (b.score !== a.score ? b.score - a.score : a.id.localeCompare(b.id)));
-
-  const vectorScored = input.documents
-    .map((doc) => ({
-      id: doc.id,
-      score: Math.round(cosineSimilarity(input.queryVector, doc.vector) * 10000) / 10000,
-    }))
-    .sort((a, b) => (b.score !== a.score ? b.score - a.score : a.id.localeCompare(b.id)));
-
-  const lexMap = new Map(lexicalScored.map((d) => [d.id, d.score]));
-  const vecMap = new Map(vectorScored.map((d) => [d.id, d.score]));
-  const rrfMap = new Map<string, number>();
-
-  lexicalScored.forEach((d, idx) => {
-    rrfMap.set(d.id, (rrfMap.get(d.id) ?? 0) + 1 / (k + idx + 1));
-  });
-  vectorScored.forEach((d, idx) => {
-    rrfMap.set(d.id, (rrfMap.get(d.id) ?? 0) + 1 / (k + idx + 1));
-  });
-
-  return Array.from(rrfMap.entries())
-    .map(([id, score]) => ({
-      id,
-      lexicalScore: lexMap.get(id) ?? 0,
-      vectorScore: vecMap.get(id) ?? 0,
-      rrfScore: Math.round(score * 1_000_000) / 1_000_000,
-    }))
-    .sort((a, b) => (b.rrfScore !== a.rrfScore ? b.rrfScore - a.rrfScore : a.id.localeCompare(b.id)))
-    .slice(0, input.topK);
 }
 
 /**

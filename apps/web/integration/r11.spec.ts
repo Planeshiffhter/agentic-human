@@ -1,6 +1,9 @@
 import * as replay from "../app/api/v2/r11/execution-replay/route";
 import * as replayAlias from "../app/api/v2/agentic_human/agent-execution-replay-audit-trail/route";
 import { randomUUID } from "node:crypto";
+import {createServer} from "node:http";
+import * as searchApi from "../app/api/v2/r11/hybrid-search/route";
+import * as searchApiAlias from "../app/api/v2/agentic_human/r24-hybrid-lexical-vector-search-adapter/route";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -711,3 +714,82 @@ it("serializes replay appends across both route names and rejects forged, stale 
     await fresh.end();
   }
 });
+
+it("rechecks project membership, deleted issues and stale revisions before both ranks, replay and history",async()=>{
+ const p=randomUUID(),privateId=randomUUID(),shared=randomUUID(),foreign=randomUUID(),tokenForSearch=randomUUID();
+ await owner.query("GRANT SELECT ON issue, project, project_member TO "+role);
+ await owner.query("INSERT INTO project(id,workspace_id,title,visibility) VALUES ($1,$2,'secret','private')",[p,a]);
+ await owner.query("INSERT INTO project_member(workspace_id,project_id,user_id) VALUES ($1,$2,$3)",[a,p,user]);
+ const docs=await owner.query("INSERT INTO issue(id,workspace_id,title,creator_type,creator_id,project_id,number) VALUES($1,$2,'secret','member',$3,$4,501),($5,$2,'visible','member',$3,NULL,502),($6,$7,'cross-tenant','member',$3,NULL,503) RETURNING id,(extract(epoch from updated_at)*1000000)::bigint::text AS revision",[privateId,a,user,p,shared,foreign,b]);
+ const hits=docs.rows;
+ const requests:{mode:string;filter:{workspaceId:string;projectIds:string[];actorId:string}}[]=[];
+ let drop=false,remove=false;
+ const upstream=createServer(async(req,res)=>{
+  let body="";for await(const chunk of req)body+=chunk;
+  if(req.url!=="/v1/search"||req.headers.authorization!=="Bearer "+tokenForSearch||req.headers["x-workspace-id"]!==a){res.writeHead(403).end();return}
+  if(drop){res.destroy();return}
+  const input=JSON.parse(body);
+  requests.push(input);
+  if(remove)await owner.query("DELETE FROM project_member WHERE project_id=$1",[p]);
+  res.end(JSON.stringify({schemaVersion:1,tenantId:a,mode:input.mode,hits}));
+ });
+ await new Promise<void>(resolve=>upstream.listen(0,"127.0.0.1",resolve));
+ const address=upstream.address();
+ if(!address||typeof address==="string")throw Error("Missing port");
+ vi.stubEnv("R11_R24_ORIGIN","http://127.0.0.1:"+address.port);
+ vi.stubEnv("R11_R24_TOKEN",tokenForSearch);
+ const input={schemaVersion:1,queryText:"internal query"};
+ const send=(key:string)=>request("POST",input,a,key);
+ try{
+   const [first,replay]=await Promise.all([searchApi.POST(send("ranked")),searchApiAlias.POST(send("ranked"))]);
+   expect([first.status,replay.status].sort()).toEqual([200,201]);
+   const {record}=await first.json();
+   expect(record.payload.results.map((hit:{id:string})=>hit.id)).toEqual([privateId,shared]);
+   expect(requests).toHaveLength(2);
+   for(const req of requests)expect(req.filter).toMatchObject({workspaceId:a,actorId:user,projectIds:[p]});
+   expect((await (await searchApi.GET(request("GET",undefined,b))).json()).records).toEqual([]);
+   remove=true;
+   const rerun=await searchApiAlias.POST(send("revoked"));
+   expect(rerun.status).toBe(201);
+   const receipt=await rerun.json();
+   expect(receipt.record.payload.results.map((hit:{id:string})=>hit.id)).toEqual([shared]);
+   const stored=(await owner.query("SELECT payload_json FROM agentic_human_search_sync_checkpoints_f14 WHERE id=$1",[receipt.record.id])).rows[0].payload_json;
+   for(const rank of [stored.ranks.lexical,stored.ranks.vector])expect(rank.map((hit:{id:string})=>hit.id)).toEqual([shared]);
+   expect(JSON.stringify(stored)).not.toContain(input.queryText);
+   expect(await (await searchApi.POST(send("ranked"))).text()).not.toContain(privateId);
+   expect(await (await searchApi.GET(request("GET"))).text()).not.toContain(privateId);
+   remove=false;
+   const latencies:number[]=[];
+   for(let i=0;i<24;i++){
+     const start=performance.now();
+     const result=await searchApi.POST(send("sample-"+i));
+     latencies.push(performance.now()-start);
+     expect(result.status).toBe(201);
+   }
+   console.info("R24 hybrid search P95 ms",latencies.sort((x,y)=>x-y)[22]);
+   expect(requests.at(-1)?.filter.projectIds).toEqual([]);
+   await owner.query("UPDATE issue SET title='revised', updated_at=now() WHERE id=$1",[shared]);
+   expect((await (await searchApi.POST(send("ranked"))).json()).record.payload.results).toEqual([]);
+   await owner.query("DELETE FROM issue WHERE id=$1",[shared]);
+   const stream=request("GET");stream.headers.set("accept","text/event-stream");
+   expect(await (await searchApi.GET(stream)).text()).not.toContain(shared);
+   const del={id:record.id,schemaVersion:1,expectedVersion:1};
+   expect((await searchApi.DELETE(request("DELETE",del,b))).status).toBe(404);
+   expect((await searchApiAlias.DELETE(request("DELETE",del))).status).toBe(200);
+   expect((await searchApi.DELETE(request("DELETE",del))).status).toBe(409);
+   expect((await searchApi.POST(send("ranked"))).status).toBe(409);
+   await owner.query("REVOKE INSERT ON agentic_human_batch3_usage_ledger FROM "+role);
+   try{
+     expect((await searchApi.POST(send("rollback"))).status).toBe(503);
+   }finally{await owner.query("GRANT INSERT ON agentic_human_batch3_usage_ledger TO "+role)}
+   drop=true;
+   expect((await searchApi.POST(send("timeout"))).status).toBe(503);
+   expect((await owner.query("SELECT count(*)::int n FROM agentic_human_search_sync_checkpoints_f14 WHERE tenant_id=$1",[a])).rows[0].n).toBe(26);
+   expect((await owner.query("SELECT sum(units_consumed)::int units FROM agentic_human_batch3_usage_ledger WHERE tenant_id=$1 AND feature_id='R11-F14'",[a])).rows[0].units).toBe(26);
+ }finally{
+   upstream.closeAllConnections();upstream.close();
+   await owner.query("DELETE FROM issue WHERE id=ANY($1::uuid[])",[[shared,privateId,foreign]]);
+   await owner.query("DELETE FROM project_member WHERE project_id=$1",[p]);
+   await owner.query("DELETE FROM project WHERE id=$1",[p]);
+ }
+},20000);
