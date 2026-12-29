@@ -148,7 +148,7 @@ export const R11_PRODUCTION_CATALOG: readonly R11CatalogEntry[] = [
     batch: 3,
     issueTracker: 1,
     title: "R24 Hybrid Lexical-Vector Search Adapter",
-    contract: "contracts.search.hybrid_r24.v1",
+    contract: "contracts.search.hybrid.http.v1",
     restPath: "/api/v2/r11/hybrid-search",
     aliasPath: "/api/v2/agentic_human/r24-hybrid-lexical-vector-search-adapter",
     slaLabel: "Reciprocal Rank Fusion (BM25 + cosine vector)",

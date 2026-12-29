@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { signSessionCookieValue, type AuthLookupPort } from "../auth-guard";
 import { sha256Hex } from "../crypto";
 import type { PgExecutor, PgQueryResult } from "../db";
@@ -55,7 +55,7 @@ function createTestEnv() {
         seq += 1;
         const now = new Date().toISOString();
         const created = {
-          id: `b3-rec-${seq}`,
+          id: table.endsWith("_f14")?crypto.randomUUID():`b3-rec-${seq}`,
           tenant_id: String(params[0]),
           idempotency_key: String(params[1]),
           status: String(params[2]),
@@ -299,33 +299,53 @@ describe("Batch 3 Production Routes (R11-F11 through R11-F15)", () => {
     expect(await sse.text()).toContain("event: record");
   });
 
-  it("computes hybrid BM25 + vector RRF search ranking for R11-F14", async () => {
-    const env = createTestEnv();
-    const handlers = createBatch3RouteHandlers("f14", env);
+  it("rejects client indexes, vectors and ACLs before reaching the search backend", async()=>{
+   const env=createTestEnv();
+   const h=createBatch3RouteHandlers("f14",env);
+   const url="https://app.example.com/api/v2/r11/hybrid-search";
+   const input={queryText:"private",schemaVersion:1};
+   const send=(body:unknown,token=ADMIN_API_KEY)=>h.POST(new Request(url,{method:"POST",headers:{Authorization:"Bearer "+token,"idempotency-key":"search"},body:JSON.stringify(body)}));
+   for(const extra of [{documents:[]},{queryVector:[1]},{projectIds:[]},{topK:101},{queryText:" "}])expect((await send({...input,...extra})).status).toBe(400);
+   expect((await send(input,VIEWER_API_KEY)).status).toBe(403);
+   expect(env.ledger).toHaveLength(0);
+  });
 
-    const res = await handlers.POST(
-      new Request("https://app.example.com/api/v2/r11/hybrid-search", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${ADMIN_API_KEY}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          queryText: "crdt sync hub",
-          queryVector: [1, 0, 0],
-          documents: [
-            { id: "match-both", text: "crdt sync hub architecture", vector: [0.95, 0.05, 0] },
-            { id: "unrelated", text: "invoice billing tax pdf", vector: [0, 1, 0] },
-          ],
-          topK: 2,
-        }),
-      })
-    );
-    expect(res.status).toBe(201);
-    const body = (await res.json()) as {
-      record: { payload: { results: { id: string; rrfScore: number }[] } };
-    };
-    expect(body.record.payload.results[0]?.id).toBe("match-both");
+  it("rechecks source visibility for history and replay and bills once",async()=>{
+    const env=createTestEnv();
+    const api=createBatch3RouteHandlers("f14",env);
+    const url="https://app.example.com/api/v2/r11/hybrid-search";
+    const headers={authorization:"Bearer "+ADMIN_API_KEY,"idempotency-key":"lookup"};
+    const input={schemaVersion:1,queryText:"live"};
+    const send=(data=input)=>api.POST(new Request(url,{method:"POST",headers,body:JSON.stringify(data)}));
+    const get=()=>api.GET(new Request(url,{headers}));
+    const hit={id:crypto.randomUUID(),revision:"100"};
+    const expected={...hit,title:"synced"};
+    const visible=vi.spyOn(env.repo,"searchSources").mockResolvedValue(new Map([[hit.id,expected]]));
+    const provider=vi.spyOn(globalThis,"fetch").mockImplementation(async(_url,init)=>{
+      const {mode,filter}=JSON.parse(String(init?.body));
+      return Response.json({schemaVersion:1,tenantId:filter.workspaceId,mode,hits:[hit]});
+    });
+    const uuid=crypto.randomUUID();
+    env.authLookup.findApiKeyByLookupHash=async()=>({actorId:"reader",tenantId:uuid,roles:["member"],revoked:false});
+    vi.stubEnv("R11_R24_ORIGIN","https://search.example.test");vi.stubEnv("R11_R24_TOKEN","test");
+    try{
+      const saved=await send();
+      expect(saved.status).toBe(201);
+      const {record}=await saved.json();
+      expect(record.payload.results[0].title).toBe("synced");
+      expect((await (await get()).json()).records[0].payload.results).toHaveLength(1);
+      visible.mockResolvedValue(new Map());
+      expect((await (await send()).json()).record.payload.results).toEqual([]);
+      expect((await (await get()).json()).records[0].payload.results).toEqual([]);
+      expect(provider).toHaveBeenCalledTimes(2);
+      expect(env.ledger).toHaveLength(1);
+      expect((await send({...input,queryText:"different"})).status).toBe(409);
+      const remove=()=>api.DELETE(new Request(url,{method:"DELETE",headers,body:JSON.stringify({schemaVersion:1,id:record.id,expectedVersion:1})}));
+      expect((await remove()).status).toBe(200);
+      expect((await remove()).status).toBe(409);
+      expect((await send()).status).toBe(409);
+      expect((await api.PATCH(new Request(url,{method:"PATCH",headers}))).status).toBe(409);
+    }finally{visible.mockRestore();provider.mockRestore();vi.unstubAllEnvs()}
   });
 
   it("rejects stale files and denies insufficient authority before writing any evidence", async () => {

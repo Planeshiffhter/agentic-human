@@ -210,6 +210,48 @@ export class PgBatch3Repository {
     return res.rowCount > 0;
   }
 
+  async searchProjects(tenantId:string,actorId:string){
+   const {rows}=await this.db.query<{id:string}>(
+    `SELECT p.id FROM project p WHERE p.workspace_id=$1 AND
+     (p.visibility='workspace' OR EXISTS (
+       SELECT 1 FROM project_member pm WHERE pm.workspace_id=p.workspace_id
+        AND pm.project_id=p.id AND pm.user_id=$2))
+     ORDER BY p.id LIMIT 4097`,[tenantId,actorId]);
+   return rows.map(row=>row.id);
+  }
+
+  async searchSources(tenantId:string,actorId:string,ids:string[]){
+   if(!ids.length)return new Map<string,{id:string;title:string;revision:string}>();
+   // Match server/internal/projectaccess for authenticated workspace members.
+   // Even workspace owners need explicit membership in private projects.
+   const {rows}=await this.db.query<{id:string;title:string;revision:string}>(
+     `SELECT i.id,i.title,(extract(epoch from i.updated_at)*1000000)::bigint::text AS revision
+      FROM issue i WHERE i.workspace_id=$1 AND i.id=ANY($3::uuid[])
+      AND EXISTS (SELECT 1 FROM member m WHERE m.workspace_id=i.workspace_id AND m.user_id=$2
+                     AND m.role IN ('member','operator','admin','owner'))
+      AND (i.project_id IS NULL OR EXISTS (
+        SELECT 1 FROM project p WHERE p.id=i.project_id AND p.workspace_id=i.workspace_id
+         AND (p.visibility='workspace' OR EXISTS (
+          SELECT 1 FROM project_member pm WHERE pm.workspace_id=i.workspace_id
+           AND pm.project_id=p.id AND pm.user_id=$2))))`,[tenantId,actorId,ids]);
+   return new Map(rows.map(row=>[row.id,row]));
+  }
+
+  async searchHistory(tenantId:string,actorId:string){
+   const {rows}=await this.db.query<RawBatch3Row>(
+    `SELECT * FROM agentic_human_search_sync_checkpoints_f14
+     WHERE tenant_id=$1 AND payload_json->>'actorId'=$2 AND status='completed'
+     ORDER BY updated_at DESC,id LIMIT 10`,[tenantId,actorId]);
+   return rows.map(mapRow);
+  }
+
+  async lockSearch(tenantId:string,id:string){
+   const {rows}=await this.db.query<RawBatch3Row>(
+    `SELECT * FROM agentic_human_search_sync_checkpoints_f14
+     WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,[tenantId,id]);
+   return rows[0]?mapRow(rows[0]):null;
+  }
+
   async appendUsageLedger(entry: {
     readonly tenantId: string;
     readonly featureId: string;
