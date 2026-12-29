@@ -1,8 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { signSessionCookieValue, type AuthLookupPort } from "../auth-guard";
 import { sha256Hex } from "../crypto";
 import type { PgExecutor, PgQueryResult } from "../db";
-import { Batch3ResilienceController, signMcpCapabilityToken } from "./domain";
+import { Batch3ResilienceController } from "./domain";
 import { PgBatch3Repository } from "./repository";
 import { createBatch3RouteHandlers } from "./route-factory";
 
@@ -55,7 +55,7 @@ function createTestEnv() {
         seq += 1;
         const now = new Date().toISOString();
         const created = {
-          id: `b3-rec-${seq}`,
+          id: table.endsWith("_f12")?crypto.randomUUID():`b3-rec-${seq}`,
           tenant_id: String(params[0]),
           idempotency_key: String(params[1]),
           status: String(params[2]),
@@ -107,6 +107,7 @@ function createTestEnv() {
       return null;
     },
     async findWorkspaceMembership(tenantId: string, actorId: string) {
+      if(actorId==="reviewer"&&tenantId==="tenant-alpha")return {roles:["admin"],active:true};
       if (actorId === "member-session-1" && tenantId === "tenant-alpha") {
         return { roles: ["member"], active: true };
       }
@@ -194,70 +195,51 @@ describe("Batch 3 Production Routes (R11-F11 through R11-F15)", () => {
     expect(body.cloudEvent.type).toBe("com.kestrel.r11.r07_telemetry_error_usage_metering_hook.v1");
   });
 
-  it("validates MCP required params (400), rejects bad capability tokens (403), and accepts signed tokens for R11-F12", async () => {
-    const env = createTestEnv();
-    const handlers = createBatch3RouteHandlers("f12", env);
+  it("only grants execution to an independently approved and scoped request",async()=>{
+   const env=createTestEnv();
+   const api=createBatch3RouteHandlers("f12",env);
+   const url="https://app.example.com/api/v2/r11/mcp-gateway";
+   const member=signSessionCookieValue({actorId:"member-session-1",tenantId:"tenant-alpha",exp:Date.now()+60000},SIGNING_SECRET);
+   const submit=(body:unknown)=>api.POST(new Request(url,{method:"POST",headers:{cookie:"multica_session="+member,"idempotency-key":"tool"} ,body:JSON.stringify(body)}));
+   const data={toolName:"document.summary",schemaVersion:1,params:{documentId:crypto.randomUUID(),maxWords:100}};
+   for(const invalid of [{...data,approvalDecision:"approved"},{...data,capabilityToken:"forged"},{...data,params:{...data.params,extra:true}},{...data,params:{}},{...data,toolName:"unknown"}]){
+    expect((await submit(invalid)).status).toBe(400);
+   }
+   const {record}=await (await submit(data)).json();
+   expect(record.status).toBe("pending_approval");
+   expect((await submit(data)).status).toBe(200);
+   expect((await submit({...data,params:{...data.params,maxWords:12}})).status).toBe(409);
+   const change=(action:string,expectedVersion=1,headers:HeadersInit={cookie:"multica_session="+member})=>api.PATCH(new Request(url,{method:"PATCH",headers,body:JSON.stringify({schemaVersion:1,id:record.id,expectedVersion,action})}));
+   expect((await change("approve")).status).toBe(403);
+   expect((await change("execute")).status).toBe(403);
+   expect((await change("approve",1,{authorization:"Bearer "+ADMIN_API_KEY})).status).toBe(404);
+   expect((await change("cancel")).status).toBe(200);
+   expect((await change("approve")).status).toBe(409);
+   expect((await api.DELETE(new Request(url,{method:"DELETE",headers:{cookie:"multica_session="+member}}))).status).toBe(409);
+   expect(env.ledger).toHaveLength(0);
+  });
 
-    const missingParam = await handlers.POST(
-      new Request("https://app.example.com/api/v2/r11/mcp-gateway", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${ADMIN_API_KEY}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          toolName: "deploy_prod",
-          requiredParams: ["env", "sha"],
-          params: { env: "prod" },
-        }),
-      })
-    );
-    expect(missingParam.status).toBe(400);
-
-    const badToken = await handlers.POST(
-      new Request("https://app.example.com/api/v2/r11/mcp-gateway", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${ADMIN_API_KEY}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          toolName: "deploy_prod",
-          requiredParams: ["env"],
-          params: { env: "prod" },
-          capabilityToken: "deadbeefdeadbeefdeadbeef",
-        }),
-      })
-    );
-    expect(badToken.status).toBe(403);
-
-    const validToken = signMcpCapabilityToken("tenant-alpha", "deploy_prod", SIGNING_SECRET);
-    const cookieVal = signSessionCookieValue(
-      { actorId: "member-session-1", tenantId: "tenant-alpha", exp: Date.now() + 3600_000 },
-      SIGNING_SECRET
-    );
-    const ok = await handlers.POST(
-      new Request("https://app.example.com/api/v2/r11/mcp-gateway", {
-        method: "POST",
-        headers: {
-          Cookie: `multica_session=${cookieVal}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          toolName: "deploy_prod",
-          requiredParams: ["env"],
-          params: { env: "prod" },
-          capabilityToken: validToken,
-          requiresHumanApproval: true,
-        }),
-      })
-    );
-    expect(ok.status).toBe(201);
-    const body = (await ok.json()) as {
-      record: { status: string; payload: { capabilityVerified: boolean } };
-    };
-    expect(body.record.status).toBe("pending_approval");
-    expect(body.record.payload.capabilityVerified).toBe(true);
+  it("only exposes pending tools to the requesting member and a separate reviewer session",async()=>{
+   const env=createTestEnv();
+   const h=createBatch3RouteHandlers("f12",env);
+   const url="https://app.example.com/api/v2/r11/mcp-gateway";
+   const asUser=(actorId:string)=>({cookie:"multica_session="+signSessionCookieValue({actorId,tenantId:"tenant-alpha",exp:Date.now()+60000},SIGNING_SECRET)});
+   const headers=asUser("member-session-1");
+   const review=asUser("reviewer");
+   const data={schemaVersion:1,toolName:"document.summary",params:{documentId:crypto.randomUUID(),maxWords:100}};
+   const post=()=>h.POST(new Request(url,{method:"POST",headers:{...headers,"idempotency-key":"proposal"},body:JSON.stringify(data)}));
+   const {record}=await (await post()).json();
+   const inbox=await h.GET(new Request(url,{headers:review}));
+   expect((await inbox.json()).records[0].payload.canReview).toBe(true);
+   const patch=(step:string,version:number,user:HeadersInit)=>h.PATCH(new Request(url,{method:"PATCH",headers:user,body:JSON.stringify({schemaVersion:1,id:record.id,expectedVersion:version,action:step})}));
+   expect((await patch("approve",1,review)).status).toBe(200);
+   expect((await patch("execute",2,review)).status).toBe(403);
+   expect((await patch("deny",2,review)).status).toBe(409);
+   expect((await (await h.GET(new Request(url,{headers:review}))).json()).records).toEqual([]);
+   vi.stubEnv("R11_MCP_ORIGIN","");
+   try{expect((await patch("execute",2,headers)).status).toBe(503)}finally{vi.unstubAllEnvs()}
+   expect(env.ledger).toHaveLength(0);
+   expect((await patch("cancel",2,headers)).status).toBe(200);
   });
 
   it("signs CloudEvents outbox payloads and streams SSE for R11-F13", async () => {

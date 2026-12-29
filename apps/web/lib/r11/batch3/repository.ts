@@ -210,6 +210,13 @@ export class PgBatch3Repository {
     return res.rowCount > 0;
   }
 
+  async lockInvocation(tenantId:string,id:string) {
+    const {rows}=await this.db.query<RawBatch3Row>(
+     `SELECT * FROM agentic_human_mcp_tool_invocations_f12
+      WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,[tenantId,id]);
+    return rows[0]?mapRow(rows[0]):null;
+  }
+
   async appendUsageLedger(entry: {
     readonly tenantId: string;
     readonly featureId: string;

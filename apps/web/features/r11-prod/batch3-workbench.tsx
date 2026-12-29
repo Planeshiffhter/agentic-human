@@ -1,5 +1,6 @@
 "use client";
 
+import { ToolPanel } from "./tool-panel";
 import { ReleaseReport } from "./release-report";
 import { UnavailableBatch, useInstalledTabs } from "./installed-tabs";
 
@@ -58,14 +59,8 @@ const TAB_CONFIG: readonly {
     featureId: "R11-F12",
     label: "MCP Gateway",
     endpoint: "/api/v2/r11/mcp-gateway",
-    sampleLabel: "deploy_preview",
-    buildSampleBody: (label) => ({
-      toolName: label,
-      requiredParams: ["env"],
-      params: { env: "staging" },
-      requiresHumanApproval: true,
-      approvalDecision: "pending_approval",
-    }),
+    sampleLabel:"document.summary",
+    buildSampleBody:(documentId)=>({schemaVersion:1,toolName:"document.summary",params:{documentId,maxWords:100}}),
   },
   {
     key: "f13",
@@ -129,7 +124,7 @@ function InstalledWorkbench({ tabs, initial }: {
   const currentTab = tabs.find((t) => t.key === activeTab) ?? initial;
 
   const loadRecords = useCallback(async () => {
-    if (currentTab.key === "f15") return;
+    if (currentTab.key === "f12" || currentTab.key === "f15") return;
     setLoading(true);
     setError(null);
     try {
@@ -260,7 +255,7 @@ function InstalledWorkbench({ tabs, initial }: {
             Workspace telemetry, integration checks and release reports.
           </p>
         </div>
-        {currentTab.key !== "f15" && <div className="flex items-center gap-2 text-xs">
+        {currentTab.key !== "f12" && currentTab.key !== "f15" && <div className="flex items-center gap-2 text-xs">
           <span
             data-testid="health-badge"
             className={
@@ -298,7 +293,7 @@ function InstalledWorkbench({ tabs, initial }: {
         ))}
       </nav>
 
-      {currentTab.key === "f15" ? <ReleaseReport title="CI quality" endpoint={currentTab.endpoint}
+      {currentTab.key === "f12" ? <ToolPanel endpoint={currentTab.endpoint} /> : currentTab.key === "f15" ? <ReleaseReport title="CI quality" endpoint={currentTab.endpoint}
         instructions="Use scripts/r11-quality.mjs with the Vitest, contract, isolation and load files. All tests must pass in under 8 minutes. p95 must be at most 250 ms and errors at most 1%." /> : <>
       <div className="flex flex-wrap items-center gap-2 rounded-lg border p-3">
         <label htmlFor="batch3-label-input" className="sr-only">
