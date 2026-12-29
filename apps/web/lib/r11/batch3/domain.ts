@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
   canonicalChecksum,
-  constantTimeEqualHex,
   hmacSha256Hex,
   sha256Hex,
 } from "../crypto";
@@ -79,14 +78,15 @@ export const F11CreateSchema = z.object({
   status: z.enum(["active", "sampled", "dropped", "alerting"]).default("active"),
 });
 
-export const F12CreateSchema = z.object({
-  toolName: z.string().min(1).max(120),
-  requiredParams: z.array(z.string().min(1).max(80)).max(30).default([]),
-  params: z.record(z.string(), z.unknown()).default({}),
-  capabilityToken: z.string().min(8).max(512).optional(),
-  requiresHumanApproval: z.boolean().default(false),
-  approvalDecision: z.enum(["pending_approval", "approved", "denied"]).default("pending_approval"),
-  status: z.enum(["active", "pending_approval", "approved", "denied", "executed"]).default("pending_approval"),
+export const documentSummaryArgs=z.strictObject({
+  documentId:z.uuid(),
+  maxWords:z.number().int().min(10).max(300)
+});
+
+export const F12CreateSchema = z.strictObject({
+  schemaVersion:z.literal(1),
+  toolName:z.literal("document.summary"),
+  params:documentSummaryArgs
 });
 
 export const F13CreateSchema = z.object({
@@ -221,35 +221,6 @@ export function evaluateAdaptiveTelemetrySample(input: {
     reason: sampled ? "head_sampled" : "head_dropped",
     sloBreached,
   };
-}
-
-/**
- * R11-F12: Strict MCP parameter validation + HMAC capability token check.
- */
-export function signMcpCapabilityToken(
-  tenantId: string,
-  toolName: string,
-  signingSecret: string
-): string {
-  return hmacSha256Hex(`mcp:${tenantId}:${toolName}`, signingSecret);
-}
-
-export function verifyMcpCapabilityToken(
-  tenantId: string,
-  toolName: string,
-  token: string,
-  signingSecret: string
-): boolean {
-  const expected = signMcpCapabilityToken(tenantId, toolName, signingSecret);
-  return constantTimeEqualHex(token, expected);
-}
-
-export function validateMcpToolParams(
-  requiredParams: readonly string[],
-  params: Record<string, unknown>
-): { readonly ok: boolean; readonly missing: readonly string[] } {
-  const missing = requiredParams.filter((key) => !(key in params) || params[key] === undefined);
-  return { ok: missing.length === 0, missing };
 }
 
 /**

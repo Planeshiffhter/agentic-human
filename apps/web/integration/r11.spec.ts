@@ -1,6 +1,9 @@
 import * as replay from "../app/api/v2/r11/execution-replay/route";
 import * as replayAlias from "../app/api/v2/agentic_human/agent-execution-replay-audit-trail/route";
 import { randomUUID } from "node:crypto";
+import {createServer} from "node:http";
+import * as tool from "../app/api/v2/r11/mcp-gateway/route";
+import * as toolAlias from "../app/api/v2/agentic_human/typed-mcp-server-tool-schema-contract/route";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -29,7 +32,9 @@ import * as formalAlias from "../app/api/v2/agentic_human/formal-contract-proper
 import { createBatch14RouteHandlers } from "../lib/r11/batch14/route-factory";
 import { createBatch15Handlers } from "../lib/r11/batch15/route-factory";
 import { createBatch16Handlers } from "../lib/r11/batch16/route-factory";
-import { sha256Hex } from "../lib/r11/crypto";
+import { sha256Hex,canonicalChecksum } from "../lib/r11/crypto";
+import {signSessionCookieValue} from "../lib/r11/auth-guard";
+import {manifest} from "../lib/r11/batch3/mcp-client";
 import { admitRequest, recordFailure } from "../lib/r11/admission";
 import { GET as health } from "../app/api/v2/r11/health/route";
 
@@ -711,3 +716,80 @@ it("serializes replay appends across both route names and rejects forged, stale 
     await fresh.end();
   }
 });
+
+it("requires an independent session, validates the live MCP manifest and rolls back incomplete executions",async()=>{
+ const admin=randomUUID();
+ await owner.query('INSERT INTO "user" (id,name,email) VALUES ($1, $2, $3)',[admin,"Reviewer",admin+"@example.test"]);
+ await owner.query("INSERT INTO member(workspace_id,user_id,role) VALUES ($1,$2,'admin')",[a,admin]);
+ const cookie=signSessionCookieValue({actorId:admin,tenantId:a,exp:Date.now()+60000},process.env.R11_SIGNING_SECRET!);
+ const tokenForService=randomUUID();
+ const keys=new Set<string>();
+ let permitted=false;
+ const upstream=createServer(async(req,res)=>{
+  if(req.headers.authorization!=="Bearer "+tokenForService||req.headers["x-workspace-id"]!==a){res.writeHead(403).end();return}
+  let body="";for await(const chunk of req)body+=chunk;
+  const data=JSON.parse(body);
+  res.setHeader("content-type","application/json");
+  if(req.url==="/v1/capabilities/check"){
+    const allowed=permitted&&data.reviewerId===admin&&data.actorId===user&&data.tenantId===a;
+    res.end(JSON.stringify({allowed,scopeHash:canonicalChecksum(data),token:"local-capability",expiresAt:Date.now()+30000}));return;
+  }
+  if(req.url!=="/mcp"){res.writeHead(404).end();return}
+  const reply=(result:unknown)=>res.end(JSON.stringify({jsonrpc:"2.0",id:data.id,result}));
+  if(data.method==="initialize"){reply({protocolVersion:"2025-03-26",capabilities:{tools:{}}});return}
+  if(data.method==="notifications/initialized"){res.writeHead(202).end();return}
+  if(data.method==="tools/list"){reply({tools:[{name:manifest.name,inputSchema:manifest.inputSchema,_meta:{version:1,permissions:manifest.permissions}}]});return}
+  if(data.method!=="tools/call"||data.params.name!==manifest.name||req.headers["x-r22-capability"]!=="local-capability"){res.writeHead(403).end();return}
+  keys.add(String(req.headers["idempotency-key"]));
+  reply({content:[{type:"text",text:"Private preview"}]});
+ });
+ await new Promise<void>(resolve=>upstream.listen(0,"127.0.0.1",resolve));
+ const address=upstream.address();
+ if(!address||typeof address==="string")throw Error("Missing port");
+ for(const prefix of ["R11_MCP","R11_MCP_POLICY"]){
+   vi.stubEnv(prefix+"_ORIGIN","http://127.0.0.1:"+address.port);
+   vi.stubEnv(prefix+"_TOKEN",tokenForService);
+ }
+ const input={schemaVersion:1,toolName:"document.summary",params:{documentId:randomUUID(),maxWords:100}};
+ try{
+  const [first,replayed]=await Promise.all([tool.POST(request("POST",input,a,"doc")),toolAlias.POST(request("POST",input,a,"doc"))]);
+  expect([first.status,replayed.status].sort()).toEqual([200,201]);
+  const {record}=await first.json();
+  expect((await replayed.json()).record.id).toBe(record.id);
+  const patch=(action:string,expectedVersion:number,review=false,tenant=a)=>{
+    const req=request("PATCH",{schemaVersion:1,id:record.id,action,expectedVersion},tenant,randomUUID());
+    if(review){req.headers.delete("x-api-key");req.headers.set("cookie","multica_session="+cookie)}
+    return req;
+  };
+  expect((await tool.PATCH(patch("approve",1,false,b))).status).toBe(404);
+  expect((await tool.PATCH(patch("approve",1))).status).toBe(403);
+  expect((await (await toolAlias.GET(request("GET",undefined,b))).json()).records).toEqual([]);
+  expect((await toolAlias.PATCH(patch("approve",1,true))).status).toBe(200);
+  expect((await tool.PATCH(patch("deny",1,true))).status).toBe(409);
+  expect((await tool.PATCH(patch("execute",2))).status).toBe(403);
+  expect(keys.size).toBe(0);
+  permitted=true;
+  await owner.query("UPDATE member SET role='member' WHERE workspace_id=$1 AND user_id=$2",[a,admin]);
+  expect((await tool.PATCH(patch("execute",2))).status).toBe(403);
+  expect(keys.size).toBe(0);
+  await owner.query("UPDATE member SET role='admin' WHERE workspace_id=$1 AND user_id=$2",[a,admin]);
+  await owner.query("REVOKE INSERT ON agentic_human_batch3_usage_ledger FROM "+role);
+  try{
+   expect((await tool.PATCH(patch("execute",2))).status).toBe(503);
+  }finally{await owner.query("GRANT INSERT ON agentic_human_batch3_usage_ledger TO "+role)}
+  expect(keys.size).toBe(1);
+  const [left,right]=await Promise.all([tool.PATCH(patch("execute",2)),toolAlias.PATCH(patch("execute",2))]);
+  expect([left.status,right.status].sort()).toEqual([200,409]);
+  expect((await (left.ok?left:right).json()).output).toBe("Private preview");
+  expect(keys.size).toBe(1);
+  const history=await (await tool.GET(request("GET"))).text();
+  expect(history).toContain("executed");
+  expect(history).not.toMatch(/Private preview|local-capability/);
+  const {rows}=await owner.query("SELECT sum(units_consumed)::int units FROM agentic_human_batch3_usage_ledger WHERE tenant_id=$1 AND feature_id='R11-F12'",[a]);
+  expect(rows[0].units).toBe(1);
+ }finally{
+   upstream.closeAllConnections();upstream.close();
+   await owner.query("DELETE FROM member WHERE user_id=$1",[admin]);
+   await owner.query('DELETE FROM "user" WHERE id=$1',[admin]);
+ }
+},20000);

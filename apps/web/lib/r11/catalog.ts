@@ -128,7 +128,7 @@ export const R11_PRODUCTION_CATALOG: readonly R11CatalogEntry[] = [
     batch: 3,
     issueTracker: 1,
     title: "Typed MCP Server & Tool-Schema Contract",
-    contract: "contracts.mcp.tool_schema.v1",
+    contract: "contracts.mcp.gateway.v1",
     restPath: "/api/v2/r11/mcp-gateway",
     aliasPath: "/api/v2/agentic_human/typed-mcp-server-tool-schema-contract",
     slaLabel: "Strict JSON Schema / Zod tool manifest registry",

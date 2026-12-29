@@ -1,3 +1,4 @@
+import { mcpHandlers } from "./mcp-handlers";
 import { readArtifact } from "../release-artifact";
 import { withR11Runtime } from "../runtime";
 import { randomUUID } from "node:crypto";
@@ -22,13 +23,10 @@ import {
   evaluateQuality,
   evaluateAdaptiveTelemetrySample,
   F11CreateSchema,
-  F12CreateSchema,
   F13CreateSchema,
   F14CreateSchema,
   F15CreateSchema,
   signWorkflowOutboxPayload,
-  validateMcpToolParams,
-  verifyMcpCapabilityToken,
 } from "./domain";
 import { PgBatch3Repository, type Batch3FeatureKey } from "./repository";
 
@@ -84,58 +82,6 @@ function computeEnrichedPayload(
         sampled: sample.sampled,
         sampleReason: sample.reason,
         sloBreached: sample.sloBreached,
-      },
-    };
-  }
-
-  if (feature === "f12") {
-    const parsed = F12CreateSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return {
-        ok: false,
-        statusCode: 400,
-        code: "VALIDATION_ERROR",
-        message: parsed.error.issues[0]?.message ?? "Invalid R11-F12 payload",
-      };
-    }
-    const paramCheck = validateMcpToolParams(parsed.data.requiredParams, parsed.data.params);
-    if (!paramCheck.ok) {
-      return {
-        ok: false,
-        statusCode: 400,
-        code: "MCP_SCHEMA_VALIDATION_FAILED",
-        message: `Missing required MCP parameters: ${paramCheck.missing.join(", ")}`,
-      };
-    }
-    if (
-      parsed.data.capabilityToken &&
-      !verifyMcpCapabilityToken(
-        tenantId,
-        parsed.data.toolName,
-        parsed.data.capabilityToken,
-        signingSecret
-      )
-    ) {
-      return {
-        ok: false,
-        statusCode: 403,
-        code: "INVALID_CAPABILITY_TOKEN",
-        message: "MCP capability token verification failed",
-      };
-    }
-    const derivedStatus = parsed.data.requiresHumanApproval
-      ? parsed.data.approvalDecision
-      : "executed";
-    return {
-      ok: true,
-      status: derivedStatus,
-      payload: {
-        toolName: parsed.data.toolName,
-        requiredParams: parsed.data.requiredParams,
-        params: parsed.data.params,
-        requiresHumanApproval: parsed.data.requiresHumanApproval,
-        capabilityVerified: Boolean(parsed.data.capabilityToken),
-        approvalState: derivedStatus,
       },
     };
   }
@@ -234,6 +180,8 @@ function makeHandlers(feature: Batch3FeatureKey, depsOverride?: Batch3HandlerDep
     if (depsOverride) return depsOverride;
     return resolveDefaultDeps();
   }
+
+  if(feature==="f12")return mcpHandlers(getDeps);
 
   async function GET(request: Request): Promise<Response> {
     const startMs = performance.now();
