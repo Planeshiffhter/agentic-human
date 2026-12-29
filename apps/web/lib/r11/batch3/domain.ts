@@ -89,13 +89,12 @@ export const F12CreateSchema = z.object({
   status: z.enum(["active", "pending_approval", "approved", "denied", "executed"]).default("pending_approval"),
 });
 
-export const F13CreateSchema = z.object({
-  workflowId: z.string().min(1).max(128),
-  eventType: z.string().min(3).max(200),
-  eventData: z.record(z.string(), z.unknown()).default({}),
-  partitionCount: z.number().int().min(1).max(256).default(16),
-  retryAttempt: z.number().int().min(0).max(10).default(0),
-  status: z.enum(["active", "enqueued", "delivered", "retrying"]).default("enqueued"),
+export const F13CreateSchema = z.strictObject({
+  schemaVersion:z.literal(1),
+  workflowId:z.string().regex(/^[A-Za-z0-9_.:-]{1,128}$/),
+  eventType:z.string().regex(/^com\.kestrel\.r11\.workflow\.[a-z0-9_-]{1,100}\.v[1-9][0-9]*$/),
+  eventData:z.record(z.string(),z.json()).default({}),
+  partitionCount:z.number().int().min(1).max(256).default(16)
 });
 
 export const HybridDocSchema = z.object({

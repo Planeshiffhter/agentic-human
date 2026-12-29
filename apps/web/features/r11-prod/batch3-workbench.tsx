@@ -1,5 +1,6 @@
 "use client";
 
+import { WorkflowPanel } from "./workflow-panel";
 import { ReleaseReport } from "./release-report";
 import { UnavailableBatch, useInstalledTabs } from "./installed-tabs";
 
@@ -72,14 +73,8 @@ const TAB_CONFIG: readonly {
     featureId: "R11-F13",
     label: "CloudEvents Outbox",
     endpoint: "/api/v2/r11/cloudevents-bridge",
-    sampleLabel: "wf-sync-001",
-    buildSampleBody: (label) => ({
-      workflowId: label,
-      eventType: "com.kestrel.r11.workflow.triggered.v1",
-      eventData: { source: "ui" },
-      partitionCount: 16,
-      retryAttempt: 0,
-    }),
+    sampleLabel:"workflow",
+    buildSampleBody:(workflowId)=>({schemaVersion:1,workflowId,eventType:"com.kestrel.r11.workflow.triggered.v1"}),
   },
   {
     key: "f14",
@@ -129,7 +124,7 @@ function InstalledWorkbench({ tabs, initial }: {
   const currentTab = tabs.find((t) => t.key === activeTab) ?? initial;
 
   const loadRecords = useCallback(async () => {
-    if (currentTab.key === "f15") return;
+    if (currentTab.key === "f13" || currentTab.key === "f15") return;
     setLoading(true);
     setError(null);
     try {
@@ -260,7 +255,7 @@ function InstalledWorkbench({ tabs, initial }: {
             Workspace telemetry, integration checks and release reports.
           </p>
         </div>
-        {currentTab.key !== "f15" && <div className="flex items-center gap-2 text-xs">
+        {currentTab.key !== "f13" && currentTab.key !== "f15" && <div className="flex items-center gap-2 text-xs">
           <span
             data-testid="health-badge"
             className={
@@ -298,7 +293,7 @@ function InstalledWorkbench({ tabs, initial }: {
         ))}
       </nav>
 
-      {currentTab.key === "f15" ? <ReleaseReport title="CI quality" endpoint={currentTab.endpoint}
+      {currentTab.key === "f13" ? <WorkflowPanel endpoint={currentTab.endpoint} /> : currentTab.key === "f15" ? <ReleaseReport title="CI quality" endpoint={currentTab.endpoint}
         instructions="Use scripts/r11-quality.mjs with the Vitest, contract, isolation and load files. All tests must pass in under 8 minutes. p95 must be at most 250 ms and errors at most 1%." /> : <>
       <div className="flex flex-wrap items-center gap-2 rounded-lg border p-3">
         <label htmlFor="batch3-label-input" className="sr-only">

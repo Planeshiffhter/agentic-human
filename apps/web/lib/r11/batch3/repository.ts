@@ -210,6 +210,23 @@ export class PgBatch3Repository {
     return res.rowCount > 0;
   }
 
+  async lockEvent(tenantId:string,id:string) {
+   const {rows}=await this.db.query<RawBatch3Row>(
+     `SELECT * FROM agentic_human_cloudevents_outbox_f13
+     WHERE tenant_id=$1 AND id=$2 FOR UPDATE`,[tenantId,id]);
+   return rows[0]?mapRow(rows[0]):null;
+  }
+
+  async dueEvents(tenantId:string) {
+   const {rows}=await this.db.query<RawBatch3Row>(
+     `SELECT * FROM agentic_human_cloudevents_outbox_f13
+      WHERE tenant_id=$1 AND status IN ('enqueued','retrying')
+       AND COALESCE((payload_json->>'nextAttemptAt')::bigint,0) <= $2
+       AND (payload_json->>'retryAttempt')::int BETWEEN 0 AND 3
+      ORDER BY created_at,id LIMIT 20`, [tenantId,Date.now()]);
+   return rows.map(mapRow);
+  }
+
   async appendUsageLedger(entry: {
     readonly tenantId: string;
     readonly featureId: string;

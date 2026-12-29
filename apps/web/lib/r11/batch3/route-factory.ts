@@ -1,3 +1,4 @@
+import { workflowHandlers } from "./workflow-handlers";
 import { readArtifact } from "../release-artifact";
 import { withR11Runtime } from "../runtime";
 import { randomUUID } from "node:crypto";
@@ -18,15 +19,12 @@ import {
   buildBatch3CloudEvent,
   buildBatch3SseStream,
   computeHybridSearchRrf,
-  computeOutboxPartition,
   evaluateQuality,
   evaluateAdaptiveTelemetrySample,
   F11CreateSchema,
   F12CreateSchema,
-  F13CreateSchema,
   F14CreateSchema,
   F15CreateSchema,
-  signWorkflowOutboxPayload,
   validateMcpToolParams,
   verifyMcpCapabilityToken,
 } from "./domain";
@@ -140,43 +138,6 @@ function computeEnrichedPayload(
     };
   }
 
-  if (feature === "f13") {
-    const parsed = F13CreateSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return {
-        ok: false,
-        statusCode: 400,
-        code: "VALIDATION_ERROR",
-        message: parsed.error.issues[0]?.message ?? "Invalid R11-F13 payload",
-      };
-    }
-    const eventId = randomUUID();
-    const partition = computeOutboxPartition(
-      tenantId,
-      parsed.data.workflowId,
-      parsed.data.partitionCount
-    );
-    const deliverySignature = signWorkflowOutboxPayload(
-      tenantId,
-      eventId,
-      parsed.data.eventType,
-      signingSecret
-    );
-    return {
-      ok: true,
-      status: parsed.data.status,
-      payload: {
-        workflowId: parsed.data.workflowId,
-        outboxEventId: eventId,
-        eventType: parsed.data.eventType,
-        partition,
-        retryAttempt: parsed.data.retryAttempt,
-        deliverySignature,
-        eventData: parsed.data.eventData,
-      },
-    };
-  }
-
   if (feature === "f14") {
     const parsed = F14CreateSchema.safeParse(rawBody);
     if (!parsed.success) {
@@ -234,6 +195,8 @@ function makeHandlers(feature: Batch3FeatureKey, depsOverride?: Batch3HandlerDep
     if (depsOverride) return depsOverride;
     return resolveDefaultDeps();
   }
+
+  if(feature==="f13")return workflowHandlers(getDeps);
 
   async function GET(request: Request): Promise<Response> {
     const startMs = performance.now();

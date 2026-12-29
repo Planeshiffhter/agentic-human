@@ -11,6 +11,8 @@
     "typegen": "next typegen",
     "lint": "eslint .",
     "test": "vitest run",
+    "dispatch:workflows": "node scripts/dispatch-workflows.mjs",
+    "test:workflows": "node --test scripts/dispatch-workflows.test.mjs",
     "mdx": "fumadocs-mdx",
     "postinstall": "fumadocs-mdx"
   },

@@ -1,6 +1,9 @@
 import * as replay from "../app/api/v2/r11/execution-replay/route";
 import * as replayAlias from "../app/api/v2/agentic_human/agent-execution-replay-audit-trail/route";
 import { randomUUID } from "node:crypto";
+import {createServer} from "node:http";
+import * as bridge from "../app/api/v2/r11/cloudevents-bridge/route";
+import * as bridgeAlias from "../app/api/v2/agentic_human/r03-cloudevents-durable-workflow-bridge/route";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -29,7 +32,7 @@ import * as formalAlias from "../app/api/v2/agentic_human/formal-contract-proper
 import { createBatch14RouteHandlers } from "../lib/r11/batch14/route-factory";
 import { createBatch15Handlers } from "../lib/r11/batch15/route-factory";
 import { createBatch16Handlers } from "../lib/r11/batch16/route-factory";
-import { sha256Hex } from "../lib/r11/crypto";
+import { sha256Hex,hmacSha256Hex } from "../lib/r11/crypto";
 import { admitRequest, recordFailure } from "../lib/r11/admission";
 import { GET as health } from "../app/api/v2/r11/health/route";
 
@@ -711,3 +714,81 @@ it("serializes replay appends across both route names and rejects forged, stale 
     await fresh.end();
   }
 });
+
+it("commits the mutation and event together and recovers a lost R03 receipt after restart",async()=>{
+ const key=randomUUID();
+ const sent:string[]=[],receipts=new Map<string,string>();
+ const service=createServer(async(req,res)=>{
+  let body="";
+  for await(const chunk of req)body+=chunk;
+  const event=JSON.parse(body);
+  if(req.url!=="/v1/events"||req.headers["idempotency-key"]!==event.id||req.headers["x-r11-signature"]!=="sha256="+hmacSha256Hex(body,key)){
+    res.writeHead(403).end();return
+  }
+  sent.push(body);
+  if(!receipts.has(event.id)){
+    receipts.set(event.id,randomUUID());
+    res.destroy();return;
+  }
+  res.end(JSON.stringify({acknowledged:true,source:event.source,eventId:event.id,receiptId:receipts.get(event.id)}));
+ });
+ await new Promise<void>(resolve=>service.listen(0,"127.0.0.1",resolve));
+ const address=service.address();
+ if(!address||typeof address==="string")throw Error("missing receiver");
+ vi.stubEnv("R11_R03_ORIGIN","http://127.0.0.1:"+address.port);
+ vi.stubEnv("R11_R03_WEBHOOK_KEY",key);
+ const data={schemaVersion:1,workflowId:"wf",eventType:"com.kestrel.r11.workflow.done.v1",eventData:{ok:true}};
+ const getBatch=()=>new Request("https://app.example.test/api/v2/r11/cloudevents-bridge?pending=1",{headers:request("GET").headers});
+ const started=Date.now();
+ const clock=vi.spyOn(Date,"now");
+ try{
+   const before=performance.now();
+   const [first,replay]=await Promise.all([bridge.POST(request("POST",data,a,"event")),bridgeAlias.POST(request("POST",data,a,"event"))]);
+   console.info("R03 two concurrent enqueue requests (ms)",performance.now()-before);
+   expect([first.status,replay.status].sort()).toEqual([200,201]);
+   const {record,cloudEvent}=await first.json();
+   expect((await replay.json()).record.id).toBe(record.id);
+   expect(cloudEvent.id).toBe(record.payload.outboxEventId);
+   expect((await bridge.POST(request("POST",{...data,workflowId:"other"},a,"event"))).status).toBe(409);
+   expect((await (await bridge.GET(request("GET",undefined,b))).json()).records).toEqual([]);
+   const patch=(action:string,expectedVersion:number,tenant=a)=>request("PATCH",{id:record.id,schemaVersion:1,action,expectedVersion},tenant,randomUUID());
+   expect((await bridge.PATCH(patch("claim",1,b))).status).toBe(404);
+   const claims=await Promise.all([bridge.PATCH(patch("claim",1)),bridgeAlias.PATCH(patch("claim",1))]);
+   expect(claims.map(c=>c.status).sort()).toEqual([200,409]);
+   expect((await bridge.PATCH(patch("deliver",2))).status).toBe(503);
+   expect(receipts.size).toBe(1);
+   expect((await (await bridge.GET(getBatch())).json()).records).toEqual([]);
+   clock.mockReturnValue(started+30000);
+   const restarted=createBatch3RouteHandlers("f13");
+   expect((await (await restarted.GET(getBatch())).json()).records[0].version).toBe(2);
+   expect((await restarted.PATCH(patch("deliver",2))).status).toBe(409);
+   expect((await restarted.PATCH(patch("claim",2))).status).toBe(200);
+   const result=await restarted.PATCH(patch("deliver",3));
+   expect(result.status).toBe(200);
+   expect((await result.json()).record.payload.receiptId).toBe(receipts.get(cloudEvent.id));
+   expect(sent).toHaveLength(2);
+   expect(sent[0]).toBe(sent[1]);
+   expect(receipts.size).toBe(1);
+   expect((await (await bridgeAlias.GET(getBatch())).json()).records).toEqual([]);
+   expect((await bridge.DELETE(request("DELETE",{id:record.id}))).status).toBe(409);
+   clock.mockRestore();
+   await owner.query("REVOKE INSERT ON agentic_human_batch3_usage_ledger FROM "+role);
+   try{
+    expect((await bridge.POST(request("POST",data,a,"rollback"))).status).toBe(503);
+   }finally{await owner.query("GRANT INSERT ON agentic_human_batch3_usage_ledger TO "+role)}
+   expect((await owner.query("SELECT count(*)::int n FROM agentic_human_cloudevents_outbox_f13 WHERE tenant_id=$1",[a])).rows[0].n).toBe(1);
+   expect((await owner.query("SELECT sum(units_consumed)::int units FROM agentic_human_batch3_usage_ledger WHERE tenant_id=$1 AND feature_id='R11-F13'",[a])).rows[0].units).toBe(1);
+ }finally{clock.mockRestore();service.closeAllConnections();service.close()}
+},20000);
+
+it("enqueues 32 distinct events without contacting the receiver on the write path", async () => {
+ const samples: number[]=[];
+ for(let i=0;i<32;i++){
+   const start=performance.now();
+   const result=await bridge.POST(request("POST",{schemaVersion:1,workflowId:"load",eventType:"com.kestrel.r11.workflow.done.v1",eventData:{seq:i}},b,"measure-"+i));
+   samples.push(performance.now()-start);
+   expect(result.status).toBe(201);
+   expect((await result.json()).record.status).toBe("enqueued");
+ }
+ console.info("R03 enqueue P95 ms",samples.sort((x,y)=>x-y)[30]);
+},15000);
