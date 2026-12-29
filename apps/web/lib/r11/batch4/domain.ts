@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
   canonicalChecksum,
-  encryptAes256Gcm,
   sha256Hex,
 } from "../crypto";
 import type { Batch4FeatureKey } from "./repository";
@@ -82,11 +81,33 @@ export const F17CreateSchema = z.object({
   status: z.enum(["active", "planned", "backed_up"]).default("planned"),
 });
 
-export const F18CreateSchema = z.object({
-  vaultLabel: z.string().min(1).max(160),
-  secretPayload: z.string().min(1).max(8000),
-  accessScope: z.enum(["owner_only", "admin_group", "break_glass"]).default("owner_only"),
-  status: z.enum(["active", "sealed", "rotated"]).default("sealed"),
+function bytes(min: number, max: number) {
+  return z
+    .string()
+    .min(1)
+    .max(11000)
+    .regex(/^[a-zA-Z0-9_-]+$/)
+    .refine((s) => {
+      const data = Buffer.from(s, "base64url");
+      return (
+        data.length >= min &&
+        data.length <= max &&
+        data.toString("base64url") === s
+      );
+    });
+}
+export const vaultEnvelope = z.strictObject({
+  algorithm: z.literal("A256GCM"),
+  objectId: z.uuid(),
+  epoch: z.number().int().positive(),
+  keyId: bytes(32, 32),
+  iv: bytes(12, 12),
+  ciphertext: bytes(17, 8016),
+});
+export const F18CreateSchema = z.strictObject({
+  schemaVersion: z.literal(1),
+  accessScope: z.literal("owner_only").default("owner_only"),
+  envelope: vaultEnvelope,
 });
 
 export const F19CreateSchema = z.object({
@@ -183,21 +204,6 @@ export function computeStoragePartitionPlan(input: {
     partitionName,
     backupManifestUri,
     manifestChecksum: sha256Hex(`${partitionName}:${input.tenantId}`),
-  };
-}
-
-/**
- * R11-F18: Zero-Knowledge E2EE vault sealing via AES-256-GCM.
- */
-export function sealVaultSecret(secretPayload: string, signingSecret: string): {
-  readonly ciphertext: string;
-  readonly integritySha256: string;
-  readonly byteLength: number;
-} {
-  return {
-    ciphertext: encryptAes256Gcm(secretPayload, signingSecret),
-    integritySha256: sha256Hex(secretPayload),
-    byteLength: Buffer.byteLength(secretPayload, "utf8"),
   };
 }
 

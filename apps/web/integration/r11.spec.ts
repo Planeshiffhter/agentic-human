@@ -1,3 +1,7 @@
+import * as vault from "../app/api/v2/r11/e2ee-vault/route";
+import * as vaultAlias from "../app/api/v2/agentic_human/r08-zero-knowledge-e2ee-sensitive-vault-mode/route";
+import {seal,unseal,rotate,newRecoveryKey} from "../lib/r11/batch4/vault-client";
+import {checkVault} from "../lib/r11/batch4/vault-policy";
 import * as replay from "../app/api/v2/r11/execution-replay/route";
 import * as replayAlias from "../app/api/v2/agentic_human/agent-execution-replay-audit-trail/route";
 import { randomUUID } from "node:crypto";
@@ -711,3 +715,113 @@ it("serializes replay appends across both route names and rejects forged, stale 
     await fresh.end();
   }
 });
+
+it("rotates a browser envelope, rolls back failed writes and rejects revoked R08 clients", async () => {
+  const id = randomUUID();
+  const oldKey = newRecoveryKey(),
+    nextKey = newRecoveryKey();
+  const first = await seal(a, id, 1, oldKey, "private note");
+  const body = { schemaVersion: 1, envelope: first };
+  const send = () => request("POST", body, a, id);
+  const policy = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async () =>
+      Response.json({
+        permissionship: "PERMISSIONSHIP_HAS_PERMISSION",
+        checkedAt: { token: "local" },
+      }),
+    );
+  vi.stubEnv("R11_R08_ORIGIN", "https://authz.invalid");
+  vi.stubEnv("R11_R08_TOKEN", "fixture");
+  try {
+    const both = await Promise.all([
+      vault.POST(send()),
+      vaultAlias.POST(send()),
+    ]);
+    expect(both.map((res) => res.status).sort()).toEqual([200, 201]);
+    const { record } = await both[0]!.json();
+    const envelope = await rotate(a, first, oldKey, nextKey);
+    const patch = {
+      schemaVersion: 1,
+      id: record.id,
+      action: "rotate",
+      expectedVersion: 1,
+      envelope,
+    };
+    expect((await vault.PATCH(request("PATCH", patch, b))).status).toBe(404);
+    await owner.query(
+      "REVOKE INSERT ON agentic_human_batch4_usage_ledger FROM " + role,
+    );
+    try {
+      expect((await vaultAlias.PATCH(request("PATCH", patch))).status).toBe(
+        503,
+      );
+    } finally {
+      await owner.query(
+        "GRANT INSERT ON agentic_human_batch4_usage_ledger TO " + role,
+      );
+    }
+    expect((await vaultAlias.PATCH(request("PATCH", patch))).status).toBe(200);
+    expect((await vault.PATCH(request("PATCH", patch))).status).toBe(409);
+    const data = (await (await vault.GET(request("GET"))).json()).records[0];
+    expect(await unseal(a, data.payload.envelope, nextKey)).toBe(
+      "private note",
+    );
+    await expect(unseal(a, data.payload.envelope, oldKey)).rejects.toThrow();
+    const stored = JSON.stringify(
+      (
+        await owner.query(
+          "SELECT * FROM agentic_human_security_audit_ledger_f18 WHERE tenant_id=$1",
+          [a],
+        )
+      ).rows,
+    );
+    for (const field of ["private note", oldKey, nextKey, first.ciphertext])
+      expect(stored).not.toContain(field);
+    expect(JSON.stringify(policy.mock.calls)).not.toContain(
+      envelope.ciphertext,
+    );
+    policy.mockRejectedValueOnce(Error("timeout"));
+    expect((await vault.GET(request("GET"))).status).toBe(503);
+    policy.mockResolvedValueOnce(
+      Response.json({
+        permissionship: "PERMISSIONSHIP_NO_PERMISSION",
+        checkedAt: { token: "revoked" },
+      }),
+    );
+    expect((await vault.GET(request("GET"))).status).toBe(403);
+    const calls = policy.mock.calls.length;
+    const elapsed = [];
+    for (let i = 0; i < 1000; i++) {
+      const start = performance.now();
+      if (
+        (await checkVault({
+          tenantId: a,
+          actorId: user,
+          permission: "read",
+        })) !== false
+      )
+        throw Error("Cached denial lost");
+      elapsed.push(performance.now() - start);
+    }
+    expect(policy.mock.calls.length).toBe(calls);
+    console.info(
+      "R08 cached denial P99 ms",
+      elapsed.sort((x, y) => x - y)[989],
+    );
+    const revoke = {
+      schemaVersion: 1,
+      id: record.id,
+      action: "revoke",
+      expectedVersion: 2,
+    };
+    expect((await vaultAlias.DELETE(request("DELETE", revoke))).status).toBe(
+      200,
+    );
+    expect((await vault.POST(send())).status).toBe(409);
+  } finally {
+    policy.mockRestore();
+    vi.stubEnv("R11_R08_ORIGIN", "");
+    vi.stubEnv("R11_R08_TOKEN", "");
+  }
+}, 15000);

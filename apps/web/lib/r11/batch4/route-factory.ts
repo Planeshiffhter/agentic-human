@@ -1,3 +1,4 @@
+import { vaultHandlers } from "./vault-handlers";
 import { withR11Runtime } from "../runtime";
 import { randomUUID } from "node:crypto";
 import {
@@ -22,10 +23,8 @@ import {
   evaluateBillingEntitlement,
   F16CreateSchema,
   F17CreateSchema,
-  F18CreateSchema,
   F19CreateSchema,
   F20CreateSchema,
-  sealVaultSecret,
 } from "./domain";
 import { PgBatch4Repository, type Batch4FeatureKey } from "./repository";
 
@@ -52,8 +51,7 @@ function measureLatencyMs(startMs: number): number {
 function computeEnrichedPayload(
   feature: Batch4FeatureKey,
   rawBody: unknown,
-  tenantId: string,
-  signingSecret: string
+  tenantId: string
 ):
   | { readonly ok: true; readonly status: string; readonly payload: Record<string, unknown> }
   | { readonly ok: false; readonly statusCode: 400; readonly code: string; readonly message: string } {
@@ -117,31 +115,6 @@ function computeEnrichedPayload(
         partitionName: plan.partitionName,
         backupManifestUri: plan.backupManifestUri,
         manifestChecksum: plan.manifestChecksum,
-      },
-    };
-  }
-
-  if (feature === "f18") {
-    const parsed = F18CreateSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return {
-        ok: false,
-        statusCode: 400,
-        code: "VALIDATION_ERROR",
-        message: parsed.error.issues[0]?.message ?? "Invalid R11-F18 payload",
-      };
-    }
-    const sealed = sealVaultSecret(parsed.data.secretPayload, signingSecret);
-    return {
-      ok: true,
-      status: parsed.data.status,
-      payload: {
-        vaultLabel: parsed.data.vaultLabel,
-        accessScope: parsed.data.accessScope,
-        ciphertext: sealed.ciphertext,
-        integritySha256: sealed.integritySha256,
-        byteLength: sealed.byteLength,
-        plaintextStored: false,
       },
     };
   }
@@ -212,6 +185,8 @@ function makeHandlers(feature: Batch4FeatureKey, depsOverride?: Batch4HandlerDep
     if (depsOverride) return depsOverride;
     return resolveDefaultDeps();
   }
+
+  if(feature==="f18")return vaultHandlers(getDeps);
 
   async function GET(request: Request): Promise<Response> {
     const startMs = performance.now();
@@ -308,7 +283,7 @@ function makeHandlers(feature: Batch4FeatureKey, depsOverride?: Batch4HandlerDep
       );
     }
 
-    const computed = computeEnrichedPayload(feature, rawBody, tenantId, deps.signingSecret);
+    const computed = computeEnrichedPayload(feature, rawBody, tenantId);
     if (!computed.ok) {
       return createNoStoreJsonResponse(
         { error: { code: computed.code, message: computed.message } },

@@ -62,6 +62,22 @@ export class PgBatch4Repository {
     return FEATURE_TABLES[feature];
   }
 
+  async listVault(tenant: string, actor: string) {
+    const result = await this.db.query<RawBatch4Row>(
+      `SELECT * FROM agentic_human_security_audit_ledger_f18 WHERE tenant_id=$1 AND payload_json->>'owner'=$2 ORDER BY updated_at DESC LIMIT 100`,
+      [tenant, actor],
+    );
+    return result.rows.map(mapRow);
+  }
+
+  async lockVault(tenant: string, id: string) {
+    const result = await this.db.query<RawBatch4Row>(
+      `SELECT * FROM agentic_human_security_audit_ledger_f18 WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
+      [tenant, id],
+    );
+    return result.rows[0] ? mapRow(result.rows[0]) : null;
+  }
+
   async listByTenant(feature: Batch4FeatureKey, tenantId: string): Promise<readonly Batch4Record[]> {
     const table = this.tableFor(feature);
     const res = await this.db.query<RawBatch4Row>(
