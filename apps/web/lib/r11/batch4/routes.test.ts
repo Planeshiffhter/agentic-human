@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { signSessionCookieValue, type AuthLookupPort } from "../auth-guard";
-import { decryptAes256Gcm, sha256Hex } from "../crypto";
+import { sha256Hex } from "../crypto";
 import type { PgExecutor, PgQueryResult } from "../db";
 import { Batch4ResilienceController } from "./domain";
 import { PgBatch4Repository } from "./repository";
@@ -55,7 +55,7 @@ function createTestEnv() {
         seq += 1;
         const now = new Date().toISOString();
         const created = {
-          id: `b4-rec-${seq}`,
+          id: table.endsWith("_f18") ? crypto.randomUUID() : `b4-rec-${seq}`,
           tenant_id: String(params[0]),
           idempotency_key: String(params[1]),
           status: String(params[2]),
@@ -210,38 +210,121 @@ describe("Batch 4 Production Routes (R11-F16 through R11-F20)", () => {
     expect(partBody.record.payload.backupManifestUri).toContain("manifest.json");
   });
 
-  it("seals E2EE vault payloads with AES-256-GCM without storing plaintext for R11-F18", async () => {
+  it("rejects plaintext and requires a fresh key and version for each rotation", async () => {
     const env = createTestEnv();
-    const f18 = createBatch4RouteHandlers("f18", env);
-    const cookieVal = signSessionCookieValue(
-      { actorId: "member-session-1", tenantId: "tenant-alpha", exp: Date.now() + 3600_000 },
-      SIGNING_SECRET
+    const h = createBatch4RouteHandlers("f18", env);
+    const cookie = signSessionCookieValue(
+      {
+        actorId: "member-session-1",
+        tenantId: "tenant-alpha",
+        exp: Date.now() + 3600000,
+      },
+      SIGNING_SECRET,
     );
-
-    const res = await f18.POST(
-      new Request("https://app.example.com/api/v2/r11/e2ee-vault", {
-        method: "POST",
-        headers: {
-          Cookie: `multica_session=${cookieVal}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          vaultLabel: "signing-seed",
-          secretPayload: "ultra-sensitive-vault-secret-value",
-          accessScope: "owner_only",
-        }),
-      })
-    );
-    expect(res.status).toBe(201);
-    const body = (await res.json()) as {
-      record: { payload: { ciphertext: string; plaintextStored: boolean; integritySha256: string } };
+    const objectId = crypto.randomUUID();
+    const envelope = {
+      algorithm: "A256GCM",
+      objectId,
+      epoch: 1,
+      iv: "a".repeat(16),
+      keyId: Buffer.alloc(32, 7).toString("base64url"),
+      ciphertext: Buffer.alloc(48, 8).toString("base64url"),
     };
-    expect(body.record.payload.plaintextStored).toBe(false);
-    expect(body.record.payload.ciphertext).not.toContain("ultra-sensitive-vault-secret-value");
-    expect(decryptAes256Gcm(body.record.payload.ciphertext, SIGNING_SECRET)).toBe(
-      "ultra-sensitive-vault-secret-value"
-    );
-    expect(body.record.payload.integritySha256).toHaveLength(64);
+    const url = "https://app.test/api/v2/r11/e2ee-vault";
+    const send = (
+      body?: unknown,
+      method: "POST" | "GET" | "PATCH" | "DELETE" = "POST",
+    ) =>
+      h[method](
+        new Request(url, {
+          method,
+          headers: {
+            Cookie: "multica_session=" + cookie,
+            "idempotency-key": objectId,
+          },
+          body: JSON.stringify(body),
+        }),
+      );
+    const value = { schemaVersion: 1, envelope };
+    vi.stubEnv("R11_R08_ORIGIN", "");
+    vi.stubEnv("R11_R08_TOKEN", "");
+    try {
+      expect((await send(value)).status).toBe(503);
+      vi.stubEnv("R11_R08_ORIGIN", "https://authz.invalid");
+      vi.stubEnv("R11_R08_TOKEN", "fixture");
+      const check = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation(async () =>
+          Response.json({
+            permissionship: "PERMISSIONSHIP_HAS_PERMISSION",
+            checkedAt: { token: "revision" },
+          }),
+        );
+      expect((await send({ secretPayload: "plaintext" })).status).toBe(400);
+      expect((await send({ ...value, secretPayload: "plaintext" })).status).toBe(
+        400,
+      );
+      const response = await send(value);
+      expect(response.status).toBe(201);
+      const { record } = await response.json();
+      expect((await send(value)).status).toBe(200);
+      expect(
+        (await send({ ...value, envelope: { ...envelope, iv: "b".repeat(16) } }))
+          .status,
+      ).toBe(409);
+      const update = {
+        schemaVersion: 1,
+        id: record.id,
+        expectedVersion: 1,
+        action: "rotate",
+      };
+      expect(
+        (await send({ ...update, envelope: { ...envelope, epoch: 2 } }, "PATCH"))
+          .status,
+      ).toBe(409);
+      const rotated = {
+        ...update,
+        envelope: {
+          ...envelope,
+          keyId: Buffer.alloc(32, 2).toString("base64url"),
+          epoch: 2,
+        },
+      };
+      expect((await send(rotated, "PATCH")).status).toBe(200);
+      expect((await send(rotated, "PATCH")).status).toBe(409);
+      expect(
+        (await (await send(undefined, "GET")).json()).records[0].payload.envelope
+          .epoch,
+      ).toBe(2);
+      expect(
+        (
+          await send(
+            { ...update, action: "revoke", expectedVersion: 2 },
+            "DELETE",
+          )
+        ).status,
+      ).toBe(200);
+      expect(await (await send(undefined, "GET")).text()).not.toContain(
+        envelope.ciphertext,
+      );
+      expect((await send(value)).status).toBe(409);
+      check.mockRejectedValueOnce(Error("timeout"));
+      expect((await send(undefined, "GET")).status).toBe(503);
+      check.mockResolvedValueOnce(
+        Response.json({
+          permissionship: "PERMISSIONSHIP_NO_PERMISSION",
+          checkedAt: { token: "new" },
+        }),
+      );
+      expect((await send(undefined, "GET")).status).toBe(403);
+      const count = check.mock.calls.length;
+      expect((await send(undefined, "GET")).status).toBe(403);
+      expect(check.mock.calls).toHaveLength(count);
+      expect(JSON.stringify(check.mock.calls)).not.toContain(envelope.ciphertext);
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllEnvs();
+    }
   });
 
   it("tracks onboarding progress for R11-F19 and streams SSE", async () => {

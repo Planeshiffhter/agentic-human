@@ -1,5 +1,6 @@
 "use client";
 
+import { VaultPanel } from "./vault-panel";
 import { UnavailableBatch, useInstalledTabs } from "./installed-tabs";
 
 import { workspaceRequest } from "./workspace-request";
@@ -68,12 +69,8 @@ const TAB_CONFIG: readonly {
     featureId: "R11-F18",
     label: "E2EE Vault",
     endpoint: "/api/v2/r11/e2ee-vault",
-    sampleLabel: "vault-secret-01",
-    buildSampleBody: (label) => ({
-      vaultLabel: label,
-      secretPayload: "top-secret-vault-value",
-      accessScope: "owner_only",
-    }),
+    sampleLabel: "Encrypted envelope",
+    buildSampleBody: () => { throw Error("Use the browser vault"); },
   },
   {
     key: "f19",
@@ -127,6 +124,7 @@ function InstalledWorkbench({ tabs, initial }: {
   const currentTab = tabs.find((t) => t.key === activeTab) ?? initial;
 
   const loadRecords = useCallback(async () => {
+    if (currentTab.key === "f18") return;
     setLoading(true);
     setError(null);
     try {
@@ -150,7 +148,7 @@ function InstalledWorkbench({ tabs, initial }: {
     } finally {
       setLoading(false);
     }
-  }, [currentTab.endpoint]);
+  }, [currentTab.endpoint, currentTab.key]);
 
   useEffect(() => {
     void loadRecords();
@@ -257,7 +255,7 @@ function InstalledWorkbench({ tabs, initial }: {
             Live tenant-isolated CRUD controls for R11-F16 through R11-F20.
           </p>
         </div>
-        <div className="flex items-center gap-2 text-xs">
+        {currentTab.key !== "f18" && <div className="flex items-center gap-2 text-xs">
           <span
             data-testid="health-badge"
             className={
@@ -271,7 +269,7 @@ function InstalledWorkbench({ tabs, initial }: {
           {latencyMs !== null && (
             <span className="rounded-md bg-muted px-2 py-1 font-mono">{latencyMs}ms</span>
           )}
-        </div>
+        </div>}
       </header>
 
       <nav aria-label="Batch 4 features" className="flex flex-wrap gap-2">
@@ -294,6 +292,7 @@ function InstalledWorkbench({ tabs, initial }: {
           </button>
         ))}
       </nav>
+      {currentTab.key === "f18" ? <VaultPanel endpoint={currentTab.endpoint} /> : <>
 
       <div className="flex flex-wrap items-center gap-2 rounded-lg border p-3">
         <label htmlFor="batch4-label-input" className="sr-only">
@@ -376,6 +375,7 @@ function InstalledWorkbench({ tabs, initial }: {
           ))}
         </ul>
       )}
+      </>}
     </section>
   );
 }
