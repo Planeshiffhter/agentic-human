@@ -210,6 +210,30 @@ export class PgBatch3Repository {
     return res.rowCount > 0;
   }
 
+  async lockWindow(tenantId:string,id:string) {
+    const result=await this.db.query<RawBatch3Row>(
+      `SELECT * FROM agentic_human_telemetry_slo_windows_f11
+       WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, [tenantId,id]);
+    return result.rows[0]?mapRow(result.rows[0]):null;
+  }
+
+  async canQueueWindow(tenantId:string){
+    await this.db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",["r11/f11/queue/"+tenantId]);
+    const {rows}=await this.db.query(
+      `SELECT id FROM agentic_human_telemetry_slo_windows_f11
+       WHERE tenant_id=$1 AND payload_json->>'exported'='false'
+       LIMIT 1 OFFSET 999`, [tenantId]);
+    return !rows.length;
+  }
+
+  async pendingWindows(tenantId:string){
+    const result=await this.db.query<RawBatch3Row>(
+      `SELECT * FROM agentic_human_telemetry_slo_windows_f11
+       WHERE tenant_id=$1 AND payload_json->>'exported'='false'
+       ORDER BY updated_at,id LIMIT 20`,[tenantId]);
+    return result.rows.map(mapRow);
+  }
+
   async appendUsageLedger(entry: {
     readonly tenantId: string;
     readonly featureId: string;

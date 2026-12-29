@@ -7,6 +7,8 @@
     "dev": "sh -c 'next dev --port \"${FRONTEND_PORT:-3000}\"'",
     "build": "next build",
     "start": "next start",
+    "export:telemetry": "node scripts/export-telemetry.mjs",
+    "test:telemetry": "node --test scripts/export-telemetry.test.mjs",
     "typecheck": "tsc --noEmit",
     "typegen": "next typegen",
     "lint": "eslint .",
