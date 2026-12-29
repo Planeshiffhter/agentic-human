@@ -39,6 +39,7 @@ function Windows({
   const [failed, mark] = useState(false);
   const [rows, show] = useState<WindowRow[] | null>(null);
   const [error, fail] = useState("");
+  const [degraded, setDegraded] = useState<boolean | null>(null);
   const [busy, pending] = useState(false);
   const key = useRef<{ signature: string; id: string; trace: string } | null>(
     null,
@@ -96,6 +97,7 @@ function Windows({
       if (!valid()) return;
       if (response.status === 403 || response.status === 401) {
         show(null);
+        setDegraded(null);
         fail("Access denied. Check workspace permissions.");
         return;
       }
@@ -129,6 +131,8 @@ function Windows({
         key.current = null;
         service("");
       }
+      if (typeof data.degradedMode === "boolean")
+        setDegraded(data.degradedMode);
       show((current) =>
         method === "GET"
           ? list.filter((item) => item.payload.schemaVersion === 1)
@@ -146,6 +150,11 @@ function Windows({
   return (
     <section aria-label="Telemetry exports" className="space-y-3">
       <h2 className="font-medium">Telemetry exports</h2>
+      {degraded !== null && (
+        <span data-testid="health-badge">
+          {degraded ? "Degraded Fallback Active" : "Healthy"}
+        </span>
+      )}
       <p>
         Record one observation and track its delivery. Error and slow traces are
         always included.
