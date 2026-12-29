@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { signSessionCookieValue, type AuthLookupPort } from "../auth-guard";
 import { sha256Hex } from "../crypto";
 import type { PgExecutor, PgQueryResult } from "../db";
@@ -55,7 +55,7 @@ function createTestEnv() {
         seq += 1;
         const now = new Date().toISOString();
         const created = {
-          id: `b3-rec-${seq}`,
+          id: table.endsWith("_f13")?crypto.randomUUID():`b3-rec-${seq}`,
           tenant_id: String(params[0]),
           idempotency_key: String(params[1]),
           status: String(params[2]),
@@ -263,15 +263,18 @@ describe("Batch 3 Production Routes (R11-F11 through R11-F15)", () => {
   it("signs CloudEvents outbox payloads and streams SSE for R11-F13", async () => {
     const env = createTestEnv();
     const handlers = createBatch3RouteHandlers("f13", env);
-
+    const headers={Authorization:"Bearer "+ADMIN_API_KEY,"Content-Type":"application/json","Idempotency-Key":"outbox-unit"};
+    const url="https://app.example.com/api/v2/r11/cloudevents-bridge";
+    const data={schemaVersion:1,workflowId:"wf-123",eventType:"com.kestrel.r11.workflow.done.v1"};
+    const send=(body:unknown)=>handlers.POST(new Request(url,{method:"POST",headers,body:JSON.stringify(body)}));
+    expect((await send({...data,status:"delivered"})).status).toBe(400);
+    expect((await send({...data,eventType:"com.kestrel.r11.access.v1"})).status).toBe(400);
+    expect((await handlers.POST(new Request(url,{method:"POST",headers:{...headers,Authorization:"Bearer "+VIEWER_API_KEY},body:JSON.stringify(data)}))).status).toBe(403);
     const created = await handlers.POST(
-      new Request("https://app.example.com/api/v2/r11/cloudevents-bridge", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${ADMIN_API_KEY}`,
-          "Content-Type": "application/json",
-        },
+      new Request(url, {
+        method:"POST",headers,
         body: JSON.stringify({
+          schemaVersion:1,
           workflowId: "wf-123",
           eventType: "com.kestrel.r11.workflow.done.v1",
           eventData: { ok: true },
@@ -286,6 +289,9 @@ describe("Batch 3 Production Routes (R11-F11 through R11-F15)", () => {
     expect(body.record.payload.partition).toBeGreaterThanOrEqual(0);
     expect(body.record.payload.partition).toBeLessThan(8);
     expect(body.record.payload.deliverySignature).toHaveLength(64);
+    expect((await send(data)).status).toBe(409);
+    expect((await send({...data,eventData:{ok:true},partitionCount:8})).status).toBe(200);
+    expect(env.ledger).toHaveLength(1);
 
     const sse = await handlers.GET(
       new Request("https://app.example.com/api/v2/r11/cloudevents-bridge", {
@@ -297,6 +303,32 @@ describe("Batch 3 Production Routes (R11-F11 through R11-F15)", () => {
     );
     expect(sse.status).toBe(200);
     expect(await sse.text()).toContain("event: record");
+  });
+
+  it("leases an event and accepts only the pinned receiver receipt",async()=>{
+   const env=createTestEnv();
+   const handlers=createBatch3RouteHandlers("f13",env);
+   const url="https://app.example.com/api/v2/r11/cloudevents-bridge";
+   const headers={Authorization:"Bearer "+ADMIN_API_KEY,"Content-Type":"application/json","Idempotency-Key":"f13-lease"};
+   const post=await handlers.POST(new Request(url,{method:"POST",headers,body:JSON.stringify({schemaVersion:1,workflowId:"wf",eventType:"com.kestrel.r11.workflow.done.v1"})}));
+   const {record}=await post.json();
+   const patch=(action:string,expectedVersion:number)=>handlers.PATCH(new Request(url,{method:"PATCH",headers,body:JSON.stringify({schemaVersion:1,id:record.id,action,expectedVersion})}));
+   expect((await patch("deliver",1)).status).toBe(409);
+   expect((await patch("redrive",1)).status).toBe(409);
+   expect((await patch("claim",1)).status).toBe(200);
+   expect((await patch("claim",2)).status).toBe(409);
+   expect((await patch("claim",1)).status).toBe(409);
+   vi.stubEnv("R11_R03_ORIGIN","https://receiver.example.test");
+   vi.stubEnv("R11_R03_WEBHOOK_KEY","test".repeat(10));
+   const outbound=vi.spyOn(globalThis,"fetch").mockRejectedValueOnce(Error("offline")).mockResolvedValueOnce(Response.json({acknowledged:true,receiptId:"receipt",eventId:record.payload.outboxEventId,source:"urn:kestrel:r11:workspace:tenant-alpha"}));
+   try{
+    expect((await patch("deliver",2)).status).toBe(503);
+    const result=await patch("deliver",2);
+    expect((await result.json()).record.payload.receiptId).toBe("receipt");
+    expect((await patch("deliver",3)).status).toBe(200);
+    expect(outbound).toHaveBeenCalledTimes(2);
+    expect((await handlers.DELETE(new Request(url,{method:"DELETE",headers}))).status).toBe(409);
+   }finally{outbound.mockRestore();vi.unstubAllEnvs()}
   });
 
   it("computes hybrid BM25 + vector RRF search ranking for R11-F14", async () => {
