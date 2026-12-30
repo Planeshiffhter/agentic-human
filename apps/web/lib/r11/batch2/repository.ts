@@ -67,7 +67,7 @@ export class PgBatch2Repository {
     const res = await this.db.query<RawBatch2Row>(
       `SELECT id, tenant_id, idempotency_key, status, payload_json, audit_checksum, version, created_at, updated_at
          FROM ${table}
-        WHERE tenant_id = $1
+        WHERE tenant_id = $1 ${feature === "f07" ? "AND idempotency_key NOT LIKE 'pair/%'" : ""}
         ORDER BY updated_at DESC
         LIMIT 100`,
       [tenantId]
@@ -151,7 +151,7 @@ export class PgBatch2Repository {
     const currentRes = await this.db.query<RawBatch2Row>(
       `SELECT id, tenant_id, idempotency_key, status, payload_json, audit_checksum, version, created_at, updated_at
          FROM ${table}
-        WHERE tenant_id = $1 AND id = $2
+        WHERE tenant_id = $1 AND id = $2 ${feature === "f07" ? "AND idempotency_key NOT LIKE 'pair/%'" : ""}
         LIMIT 1`,
       [input.tenantId, input.id]
     );
@@ -209,7 +209,7 @@ export class PgBatch2Repository {
     const table = this.tableFor(feature);
     const res = await this.db.query<{ id: string }>(
       `DELETE FROM ${table}
-        WHERE tenant_id = $1 AND id = $2
+        WHERE tenant_id = $1 AND id = $2 ${feature === "f07" ? "AND idempotency_key NOT LIKE 'pair/%'" : ""}
        RETURNING id`,
       [tenantId, id]
     );

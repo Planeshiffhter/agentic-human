@@ -1,3 +1,4 @@
+import { pairSession } from "./pair-session";
 import { withR11Runtime } from "../runtime";
 import { randomUUID } from "node:crypto";
 import {
@@ -235,7 +236,14 @@ export function createBatch2RouteHandlers(
   depsOverride?: Batch2HandlerDeps
 ) {
   if (depsOverride) return makeHandlers(feature, depsOverride);
-  return withR11Runtime(feature, makeHandlers(feature));
+  const standard = makeHandlers(feature);
+  if (feature !== "f07") return withR11Runtime(feature, standard);
+  const pair = (request: Request) => new URL(request.url).searchParams.get("pair") === "1";
+  return withR11Runtime(feature, {
+    ...standard,
+    GET: (request) => pair(request) ? pairSession(request) : standard.GET(request),
+    POST: (request) => pair(request) ? pairSession(request) : standard.POST(request),
+  });
 }
 
 function makeHandlers(feature: Batch2FeatureKey, depsOverride?: Batch2HandlerDeps) {
@@ -345,6 +353,9 @@ function makeHandlers(feature: Batch2FeatureKey, depsOverride?: Batch2HandlerDep
       request.headers.get("idempotency-key")?.trim() ||
       `auto-${randomUUID()}`;
 
+    if (feature === "f07" && idempotencyKey.startsWith("pair/")) {
+      return createNoStoreJsonResponse({error:{code:"RESERVED_KEY"}},400);
+    }
     const computed = computeEnrichedPayload(
       feature,
       rawBody,

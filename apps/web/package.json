@@ -7,6 +7,7 @@
     "dev": "sh -c 'next dev --port \"${FRONTEND_PORT:-3000}\"'",
     "build": "next build",
     "start": "next start",
+    "dispatch:pair": "tsx scripts/dispatch-pair-events.ts",
     "typecheck": "tsc --noEmit",
     "typegen": "next typegen",
     "lint": "eslint .",
@@ -29,6 +30,7 @@
     "react": "catalog:",
     "react-dom": "catalog:",
     "shadcn": "catalog:",
+    "tsx": "catalog:",
     "tw-animate-css": "catalog:",
     "zod": "catalog:"
   },

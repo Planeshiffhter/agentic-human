@@ -1,6 +1,8 @@
 import * as replay from "../app/api/v2/r11/execution-replay/route";
 import * as replayAlias from "../app/api/v2/agentic_human/agent-execution-replay-audit-trail/route";
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import { PairDelivery } from "../lib/r11/batch2/pair-delivery";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -800,5 +802,119 @@ it("requires a fresh document ticket, deduplicates checkpoints and hides private
     expect(writes).toBe(6);
   } finally {
     network.mockRestore();
+  }
+});
+
+it("isolates encrypted pair signals, rolls back a failed answer and ends on membership loss", async () => {
+  const main = await import("../app/api/v2/r11/voice-pair-mode/route");
+  const alias = await import("../app/api/v2/agentic_human/voice-screen-share-pair-mode/route");
+  vi.stubEnv("R11_PAIR_WEBHOOK_WORKSPACES", a);
+  vi.stubEnv("R11_PAIR_WEBHOOK_DELAY_MS", "60000");
+  const guest = randomUUID(), guestKey = randomUUID();
+  const hostSDP = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:privateHost\r\n";
+  const guestSDP = hostSDP.replace("privateHost","privateGuest");
+  const invite = {schemaVersion:1,action:"invite",mediaMode:"voice",peerId:guest,sdp:hostSDP};
+  const send = (credential:string, key:string, body?:object, tenant=a, sessionId="") =>
+    new Request("https://app.example.test/?pair=1&sessionId="+sessionId,{
+      method: body?"POST":"GET",body:body?JSON.stringify(body):undefined,
+      headers:{"x-api-key":credential,"x-workspace-id":tenant,"idempotency-key":key},
+    });
+  await owner.query('INSERT INTO "user" (id,name,email) VALUES ($1,\'Pair guest\',$2)',[guest,guest+"@example.test"]);
+  try {
+    await owner.query("INSERT INTO member(workspace_id,user_id,role) VALUES ($1,$2,'member')",[a,guest]);
+    await owner.query("INSERT INTO personal_access_token(user_id,name,token_hash,token_prefix) VALUES ($1,'Guest',$2,'test')",[guest,sha256Hex(guestKey)]);
+    expect((await main.POST(send(token,"invalid",{...invite,mediaMode:"voice+screen"}))).status).toBe(400);
+    expect((await main.POST(send(token,"foreign",invite,b))).status).toBe(403);
+    const pair=await Promise.all([main.POST(send(token,"invite",invite)),alias.POST(send(token,"invite",invite))]);
+    expect(pair.map(r=>r.status).sort()).toEqual([200,201]);
+    const [first,second]=await Promise.all(pair.map(r=>r.json()));
+    const sessionId=first.sessionId;
+    expect(first.event.id).toBe(second.event.id);
+    expect(first.sdp).toBeUndefined();
+    expect((await alias.POST(send(token,"invite",{...invite,sdp:guestSDP}))).status).toBe(409);
+    const get=(cred=token,tenant=a)=>send(cred,"read",undefined,tenant,sessionId);
+    expect((await alias.GET(get(token,b))).status).toBe(404);
+    expect((await (await main.GET(get(guestKey))).json()).sdp).toBe(hostSDP);
+    expect(await (await main.GET(request("GET"))).text()).not.toContain(sessionId);
+    const stored=async()=> (await owner.query("SELECT * FROM agentic_human_core_f07_state_f07 WHERE id=$1",[sessionId])).rows[0];
+    expect(JSON.stringify(await stored())).not.toContain("privateHost");
+    const answer={schemaVersion:1,action:"answer",sessionId,sdp:guestSDP,expectedVersion:1};
+    expect((await main.POST(send(token,"answer",answer))).status).toBe(403);
+    await owner.query(`REVOKE INSERT ON agentic_human_batch2_usage_ledger FROM ${role}`);
+    try {
+      expect((await alias.POST(send(guestKey,"answer",answer))).status).toBe(503);
+      expect((await stored()).version).toBe(1);
+    } finally { await owner.query(`GRANT INSERT ON agentic_human_batch2_usage_ledger TO ${role}`); }
+    const answered=await Promise.all([main.POST(send(guestKey,"answer",answer)),alias.POST(send(guestKey,"answer",answer))]);
+    expect(answered.map(r=>r.status)).toEqual([200,200]);
+    expect((await (await alias.GET(get())).json()).sdp).toBe(guestSDP);
+    expect((await main.POST(send(guestKey,"other",answer))).status).toBe(409);
+    const events=get();events.headers.set("accept","text/event-stream");
+    const stream=await (await alias.GET(events)).text();
+    expect(stream).toContain("com.kestrel.r11.voice_screen_share_pair_mode.v1");
+    expect(stream).not.toContain("privateGuest");
+    expect((await owner.query("SELECT units_consumed FROM agentic_human_batch2_usage_ledger WHERE tenant_id=$1 AND record_id=$2",[a,sessionId])).rows).toEqual([{units_consumed:1}]);
+    await owner.query("DELETE FROM member WHERE user_id=$1",[guest]);
+    expect((await alias.GET(get())).status).toBe(403);
+    expect([401,403]).toContain((await main.GET(get(guestKey))).status);
+    const leave={schemaVersion:1,action:"leave",sessionId,expectedVersion:2};
+    expect((await alias.POST(send(token,"leave",leave))).status).toBe(200);
+    expect((await main.POST(send(token,"leave",leave))).status).toBe(200);
+    const closed=await stored();
+    expect(closed.status).toBe("ended");
+    expect(closed.payload_json.offer).toBeUndefined();
+    expect(closed.payload_json.answer).toBeUndefined();
+    const jobs="tenant_id=$1 AND idempotency_key LIKE 'pair/outbox/%'";
+    const table="agentic_human_core_f07_state_f07";
+    const queued=await owner.query("SELECT id,status,payload_json FROM "+table+" WHERE "+jobs,[a]);
+    expect(queued.rows).toHaveLength(3);
+    expect(JSON.stringify(queued.rows)).not.toMatch(/privateHost|privateGuest|sdp|offer|answer/i);
+    expect((await main.GET(send(token,"read",undefined,a,queued.rows[0].id))).status).toBe(404);
+    const webhookKey=randomUUID();
+    const seen=new Set<string>();
+    const received:string[]=[];
+    const signatures:boolean[]=[];
+    const http=createServer(async(req,res)=>{
+      let body="";
+      for await (const buf of req) body+=buf;
+      const event=JSON.parse(body);
+      signatures.push(req.headers["x-pair-signature"]==="sha256="+createHmac("sha256",webhookKey).update(body).digest("hex")&&
+        req.headers["idempotency-key"]===event.id&&event.subject===a+"/"+sessionId);
+      received.push(event.id);
+      seen.add(event.id);
+      // Model a lost acknowledgement after an idempotent receiver accepted the event.
+      res.writeHead(received.length===1?503:204);res.end();
+    });
+    await new Promise<void>(resolve=>http.listen(0,"127.0.0.1",resolve));
+    const pool=new Pool({connectionString:process.env.DATABASE_URL});
+    try{
+      const addr=http.address();
+      if(!addr||typeof addr==="string")throw Error("Missing receiver");
+      const config={workspace:a,endpoint:"http://127.0.0.1:"+addr.port,signingKey:process.env.R11_SIGNING_SECRET!,webhookKey};
+      const worker=new PairDelivery(pool,config);
+      expect((await worker.dispatch()).claimed).toBe(0);
+      await owner.query("UPDATE "+table+" SET updated_at=now() WHERE "+jobs,[a]);
+      expect((await new PairDelivery(pool,{...config,workspace:b}).dispatch()).claimed).toBe(0);
+      const result=await Promise.all([worker.dispatch(),new PairDelivery(pool,config).dispatch()]);
+      expect(result.reduce((s,r)=>s+r.sent,0)).toBe(2);
+      expect(seen.size).toBe(3);
+      await owner.query("UPDATE "+table+" SET updated_at=now() WHERE "+jobs+" AND status='pending'",[a]);
+      expect((await worker.dispatch()).sent).toBe(1);
+      expect(received).toHaveLength(4);
+      expect(received[3]).toBe(received[0]);
+      expect(signatures.every(Boolean)).toBe(true);
+      expect(seen.size).toBe(3);
+      expect((await worker.dispatch()).claimed).toBe(0);
+      await owner.query("UPDATE "+table+" SET updated_at=now(), status='leased',audit_checksum='invalid' WHERE id=$1",[queued.rows[1].id]);
+      expect(await worker.dispatch()).toMatchObject({claimed:1,sent:0});
+      expect(received).toHaveLength(4);
+    } finally {
+      http.closeAllConnections(); http.close();
+      await pool.end();
+    }
+  } finally {
+    await owner.query("DELETE FROM personal_access_token WHERE user_id=$1",[guest]);
+    await owner.query("DELETE FROM member WHERE user_id=$1",[guest]);
+    await owner.query('DELETE FROM "user" WHERE id=$1',[guest]);
   }
 });
