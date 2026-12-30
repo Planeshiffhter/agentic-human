@@ -284,7 +284,7 @@ describe("Batch 4 Production Routes (R11-F16 through R11-F20)", () => {
     expect(await sse.text()).toContain("event: record");
   });
 
-  it("calculates billing overage, enforces 409 lock, 429 rate limit, and immutable ledger for R11-F20", async () => {
+  it("quotes overage without charging and enforces immutable receipts, admin access and rate limits for R11-F20", async () => {
     const env = createTestEnv();
     const f20 = createBatch4RouteHandlers("f20", env);
 
@@ -303,47 +303,20 @@ describe("Batch 4 Production Routes (R11-F16 through R11-F20)", () => {
         }),
       })
     );
-    expect(res.status).toBe(201);
-    const body = (await res.json()) as {
-      record: {
-        id: string;
-        status: string;
-        payload: { overageUnits: number; estimatedOverageUsd: number };
-      };
-    };
-    expect(body.record.status).toBe("overage");
-    expect(body.record.payload.overageUnits).toBe(20_000);
-    expect(body.record.payload.estimatedOverageUsd).toBe(50);
-
-    const conflict = await f20.PATCH(
-      new Request("https://app.example.com/api/v2/r11/billing-metering", {
-        method: "PATCH",
-        headers: {
-          Authorization: `Bearer ${ADMIN_API_KEY}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          id: body.record.id,
-          expectedVersion: 9,
-          status: "within_quota",
-        }),
-      })
-    );
-    expect(conflict.status).toBe(409);
-
-    const deleted = await f20.DELETE(
-      new Request("https://app.example.com/api/v2/r11/billing-metering", {
-        method: "DELETE",
-        headers: {
-          Authorization: `Bearer ${ADMIN_API_KEY}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ id: body.record.id }),
-      })
-    );
-    expect(deleted.status).toBe(200);
-    expect(env.ledger.length).toBeGreaterThanOrEqual(2);
-
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      estimateOnly: true, estimate: { status: "overage", overageUnits: 20_000, estimatedOverageUsd: 50 },
+    });
+    const deleted = await f20.DELETE(new Request("https://app.example.com/api/v2/r11/billing-metering", {
+      method: "DELETE", headers: { Authorization: `Bearer ${ADMIN_API_KEY}` },
+      body: JSON.stringify({ id: "receipt" }),
+    }));
+    expect(deleted.status).toBe(409);
+    expect(env.ledger).toHaveLength(0);
+    const viewer = await f20.GET(new Request("https://app.example.com/api/v2/r11/billing-metering", {
+      headers: { Authorization: `Bearer ${VIEWER_API_KEY}` },
+    }));
+    expect(viewer.status).toBe(403);
     const tightHandlers = createBatch4RouteHandlers("f20", {
       ...env,
       resilience: new Batch4ResilienceController({ maxTokens: 1, refillPerSec: 0 }),

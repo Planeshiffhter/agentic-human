@@ -206,6 +206,52 @@ export class PgBatch4Repository {
     return res.rowCount > 0;
   }
 
+  async lockBilling(tenantId: string) {
+    await this.db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", ["billing:" + tenantId]);
+  }
+
+  async meteredReceipt(tenantId: string, id: string) {
+    const result = await this.db.query<{ id: string; units: number; timestamp: number }>(
+      `SELECT l.id, l.units_consumed AS units, floor(extract(epoch FROM l.created_at))::float8 AS timestamp
+         FROM agentic_human_batch3_usage_ledger l
+         JOIN agentic_human_telemetry_slo_windows_f11 w ON w.tenant_id=l.tenant_id AND w.id::text=l.record_id
+        WHERE l.tenant_id=$1 AND l.id=$2 AND l.feature_id='R11-F11' AND l.operation='POST'
+          AND l.units_consumed > 0 AND w.payload_json @> '{"schemaVersion":1,"metricsSent":true}'::jsonb
+          AND l.created_at BETWEEN now() - interval '23 hours' AND now()`,
+      [tenantId, id]
+    );
+    return result.rows[0];
+  }
+
+  async billingOverview(tenantId: string, account: string) {
+    const table = this.tableFor("f20");
+    const result = await this.db.query<{ payload_json: Record<string, unknown> }>(
+      `SELECT payload_json FROM ${table} WHERE tenant_id=$1 AND payload_json->>'account'=$2
+          AND payload_json->>'kind'='subscription'
+        ORDER BY (payload_json->>'created')::bigint DESC FETCH FIRST ROW WITH TIES`,
+      [tenantId, account]
+    );
+    const states = new Set(result.rows.map(row => row.payload_json.status));
+    const status = states.size > 1 ? "ambiguous" : result.rows[0]?.payload_json.status ?? "unknown";
+    const invoices = await this.db.query(
+      `WITH latest AS (
+         SELECT DISTINCT ON (payload_json->>'invoiceId') payload_json AS bill
+           FROM ${table} WHERE tenant_id=$1 AND payload_json->>'account'=$2
+             AND payload_json->>'kind'='invoice'
+          ORDER BY payload_json->>'invoiceId', (payload_json->>'created')::bigint DESC,
+                   CASE payload_json->>'status' WHEN 'void' THEN 0 WHEN 'paid' THEN 1 ELSE 2 END
+       )
+       SELECT bill->>'invoiceId' AS id, bill->>'status' AS status, (bill->>'units')::int AS billed,
+          (SELECT coalesce(sum((payload_json->>'units')::int),0)::int FROM ${table}
+             WHERE tenant_id=$1 AND payload_json->>'account'=$2 AND payload_json->>'kind'='meter'
+               AND (payload_json->>'timestamp')::bigint >= (bill->>'start')::bigint
+               AND (payload_json->>'timestamp')::bigint < (bill->>'end')::bigint) AS recorded
+         FROM latest ORDER BY (bill->>'created')::bigint DESC LIMIT 20`,
+      [tenantId, account]
+    );
+    return { status, invoices: invoices.rows.map(row => ({ ...row, matched: row.billed === row.recorded })) };
+  }
+
   async appendUsageLedger(entry: {
     readonly tenantId: string;
     readonly featureId: string;

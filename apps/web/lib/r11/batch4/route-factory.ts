@@ -1,3 +1,4 @@
+import { billingHandlers } from "./billing";
 import { withR11Runtime } from "../runtime";
 import { randomUUID } from "node:crypto";
 import {
@@ -19,12 +20,10 @@ import {
   buildFrozenSdkGrant,
   computeOnboardingProgress,
   computeStoragePartitionPlan,
-  evaluateBillingEntitlement,
   F16CreateSchema,
   F17CreateSchema,
   F18CreateSchema,
   F19CreateSchema,
-  F20CreateSchema,
   sealVaultSecret,
 } from "./domain";
 import { PgBatch4Repository, type Batch4FeatureKey } from "./repository";
@@ -172,35 +171,18 @@ function computeEnrichedPayload(
     };
   }
 
-  const parsed = F20CreateSchema.safeParse(rawBody);
-  if (!parsed.success) {
-    return {
-      ok: false,
-      statusCode: 400,
-      code: "VALIDATION_ERROR",
-      message: parsed.error.issues[0]?.message ?? "Invalid R11-F20 payload",
-    };
-  }
-  const ent = evaluateBillingEntitlement(parsed.data.planTier, parsed.data.usageUnits);
-  return {
-    ok: true,
-    status: ent.status,
-    payload: {
-      planTier: parsed.data.planTier,
-      billingPeriod: parsed.data.billingPeriod,
-      seatCount: parsed.data.seatCount,
-      usageUnits: parsed.data.usageUnits,
-      includedUnits: ent.includedUnits,
-      overageUnits: ent.overageUnits,
-      estimatedOverageUsd: ent.estimatedOverageUsd,
-    },
-  };
+  throw new Error("Billing uses a dedicated handler");
+
 }
 
 export function createBatch4RouteHandlers(
   feature: Batch4FeatureKey,
   depsOverride?: Batch4HandlerDeps
 ) {
+  if (feature === "f20") {
+    const handlers = billingHandlers(async () => depsOverride ?? resolveDefaultDeps());
+    return depsOverride ? handlers : withR11Runtime(feature, handlers);
+  }
   if (depsOverride) return makeHandlers(feature, depsOverride);
   return withR11Runtime(feature, makeHandlers(feature));
 }

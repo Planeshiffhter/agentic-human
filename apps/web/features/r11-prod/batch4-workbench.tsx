@@ -2,6 +2,7 @@
 
 import { UnavailableBatch, useInstalledTabs } from "./installed-tabs";
 
+import { BillingPanel } from "./billing-panel";
 import { workspaceRequest } from "./workspace-request";
 
 import { useCallback, useEffect, useState } from "react";
@@ -34,7 +35,7 @@ const TAB_CONFIG: readonly {
   readonly label: string;
   readonly endpoint: string;
   readonly sampleLabel: string;
-  readonly buildSampleBody: (label: string) => Record<string, unknown>;
+  readonly buildSampleBody?: (label: string) => Record<string, unknown>;
 }[] = [
   {
     key: "f16",
@@ -94,13 +95,7 @@ const TAB_CONFIG: readonly {
     featureId: "R11-F20",
     label: "Billing Metering",
     endpoint: "/api/v2/r11/billing-metering",
-    sampleLabel: "2026-12",
-    buildSampleBody: (label) => ({
-      planTier: "pro",
-      billingPeriod: /^\d{4}-\d{2}$/.test(label) ? label : "2026-12",
-      usageUnits: 120000,
-      seatCount: 5,
-    }),
+    sampleLabel: "",
   },
 ];
 
@@ -115,6 +110,38 @@ function InstalledWorkbench({ tabs, initial }: {
   readonly initial: (typeof TAB_CONFIG)[number];
 }) {
   const [activeTab, setActiveTab] = useState<Batch4TabKey>(initial.key);
+  const currentTab = tabs.find((t) => t.key === activeTab) ?? initial;
+  return (
+    <>
+      <nav aria-label="Batch 4 features" className="flex flex-wrap gap-2">
+        {tabs.map((tab) => (
+          <button
+            key={tab.key}
+            type="button"
+            aria-pressed={tab.key === activeTab}
+            onClick={() => {
+              setActiveTab(tab.key);
+            }}
+            className={
+              tab.key === activeTab
+                ? "rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground"
+                : "rounded-md border px-3 py-1.5 text-sm font-medium hover:bg-muted"
+            }
+          >
+            {tab.featureId}: {tab.label}
+          </button>
+        ))}
+      </nav>
+      {currentTab.key === "f20" ? (
+        <BillingPanel endpoint={currentTab.endpoint} />
+      ) : (
+        <RecordPanel key={currentTab.key} currentTab={currentTab} />
+      )}
+    </>
+  );
+}
+
+function RecordPanel({ currentTab }: { currentTab: (typeof TAB_CONFIG)[number] }) {
   const [records, setRecords] = useState<readonly Batch4ApiRecord[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -123,8 +150,6 @@ function InstalledWorkbench({ tabs, initial }: {
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
   const [inputLabel, setInputLabel] = useState<string>("");
   const [submitting, setSubmitting] = useState<boolean>(false);
-
-  const currentTab = tabs.find((t) => t.key === activeTab) ?? initial;
 
   const loadRecords = useCallback(async () => {
     setLoading(true);
@@ -157,6 +182,7 @@ function InstalledWorkbench({ tabs, initial }: {
   }, [loadRecords]);
 
   const handleCreate = async () => {
+    if (!currentTab.buildSampleBody) return;
     const label = inputLabel.trim() || currentTab.sampleLabel;
     setSubmitting(true);
     setError(null);
@@ -274,26 +300,7 @@ function InstalledWorkbench({ tabs, initial }: {
         </div>
       </header>
 
-      <nav aria-label="Batch 4 features" className="flex flex-wrap gap-2">
-        {tabs.map((tab) => (
-          <button
-            key={tab.key}
-            type="button"
-            aria-pressed={tab.key === activeTab}
-            onClick={() => {
-              setActiveTab(tab.key);
-              setStatusMessage(null);
-            }}
-            className={
-              tab.key === activeTab
-                ? "rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground"
-                : "rounded-md border px-3 py-1.5 text-sm font-medium hover:bg-muted"
-            }
-          >
-            {tab.featureId}: {tab.label}
-          </button>
-        ))}
-      </nav>
+
 
       <div className="flex flex-wrap items-center gap-2 rounded-lg border p-3">
         <label htmlFor="batch4-label-input" className="sr-only">
