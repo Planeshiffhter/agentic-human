@@ -8,6 +8,14 @@ import type { StorageAdapter } from "../types/storage";
 let _currentSlug: string | null = null;
 let _currentWsId: string | null = null;
 
+const workspaceIds = new Set<() => void>();
+
+/** UUID changes can occur after the slug resolves, without rehydrating stores. */
+export function subscribeToCurrentWsId(listener: () => void) {
+  workspaceIds.add(listener);
+  return () => { workspaceIds.delete(listener); };
+}
+
 const _rehydrateFns: Array<() => void> = [];
 const _slugSubscribers = new Set<(slug: string | null) => void>();
 let _pendingNotify = false;
@@ -32,14 +40,14 @@ let _pendingRehydrate = false;
  * React 19 forbids "cross-component updates during render".
  */
 export function setCurrentWorkspace(slug: string | null, wsId: string | null) {
-  if (_currentSlug === slug) {
-    // Slug unchanged: nothing to rehydrate, nothing to notify. Accept a
-    // (possibly) updated wsId for consumers that read the UUID mirror.
+  if (_currentWsId !== wsId) {
     _currentWsId = wsId;
-    return;
+    queueMicrotask(() => {
+      for (const listener of workspaceIds) listener();
+    });
   }
+  if (_currentSlug === slug) return;
   _currentSlug = slug;
-  _currentWsId = wsId;
 
   if (!_pendingNotify) {
     _pendingNotify = true;

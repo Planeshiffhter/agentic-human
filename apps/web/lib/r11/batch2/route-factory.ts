@@ -8,7 +8,11 @@ import {
   workspaceForFailure,
   type AuthLookupPort,
 } from "../auth-guard";
-import { getValidatedSigningSecret } from "../crypto";
+import {
+  isolationCreate, isolationDelete, isolationDownload, isolationExport,
+  isolationPatch, verifyIsolation,
+} from "./workspace-isolation";
+import { canonicalChecksum, getValidatedSigningSecret } from "../crypto";
 import { getR11PgExecutor } from "../db";
 import {
   BATCH2_FEATURES,
@@ -22,7 +26,6 @@ import {
   evaluateRebacAuthorization,
   F06CreateSchema,
   F07CreateSchema,
-  F08CreateSchema,
   F09CreateSchema,
   F10CreateSchema,
   scanAndRedactDlp,
@@ -124,7 +127,7 @@ function computeEnrichedPayload(
   }
 
   if (feature === "f08") {
-    const parsed = F08CreateSchema.safeParse(rawBody);
+    const parsed = isolationCreate.safeParse(rawBody);
     if (!parsed.success) {
       return {
         ok: false,
@@ -254,13 +257,16 @@ function makeHandlers(feature: Batch2FeatureKey, depsOverride?: Batch2HandlerDep
     return resolveDefaultDeps();
   }
 
+  const denied = (status: number, code: string) =>
+    createNoStoreJsonResponse({ error: { code, message: "Workspace operation refused" } }, status);
+
   async function GET(request: Request): Promise<Response> {
     const startMs = performance.now();
     const deps = await getDeps();
     const url = new URL(request.url);
     const targetTenantId = url.searchParams.get("tenantId") ?? undefined;
     const auth = await enforceR11AuthGuard(request, {
-      requiredRole: "viewer",
+      requiredRole: feature === "f08" && url.searchParams.has("export") ? "member" : "viewer",
       ...(targetTenantId ? { targetTenantId } : {}),
       lookup: deps.authLookup,
       signingSecret: deps.signingSecret,
@@ -281,7 +287,29 @@ function makeHandlers(feature: Batch2FeatureKey, depsOverride?: Batch2HandlerDep
       );
     }
 
+    if (feature === "f08" && url.searchParams.has("export")) {
+      const params = isolationDownload.safeParse({
+        export: url.searchParams.get("export"), version: url.searchParams.get("version"),
+      });
+      if (!params.success || ["version", "export"].some(k => url.searchParams.getAll(k).length !== 1))
+        return denied(400, "INVALID_EXPORT");
+      const row = await deps.repo.isolationById(tenantId, params.data.export);
+      if (!row) return denied(403, "EXPORT_DENIED");
+      const result = isolationExport(row, tenantId, params.data.version, deps.signingSecret);
+      if (result.error !== undefined) return denied(result.status, result.error);
+      await deps.repo.appendUsageLedger({
+        actorId, tenantId, featureId: meta.featureId, operation: "GET", unitsConsumed: 1,
+        latencyMs: measureLatencyMs(startMs), recordId: row.id,
+      });
+      return new Response(result.text, { headers: {
+        "content-type": "application/json", "cache-control": "private, no-store",
+        "content-disposition": 'attachment; filename="isolation-' + row.id + '.json"',
+        "x-content-type-options": "nosniff",
+      } });
+    }
     const records = await deps.repo.listByTenant(feature, tenantId);
+    if (feature === "f08" && records.some(row => !verifyIsolation(row, tenantId)))
+      return denied(409, "INVALID_STATE");
     const latencyMs = measureLatencyMs(startMs);
     await deps.repo.appendUsageLedger({
       tenantId,
@@ -370,6 +398,13 @@ function makeHandlers(feature: Batch2FeatureKey, depsOverride?: Batch2HandlerDep
       );
     }
 
+    if (feature === "f08") {
+      const previous = await deps.repo.findByIdempotencyKey(feature, tenantId, idempotencyKey);
+      if (previous && (!verifyIsolation(previous, tenantId) ||
+          previous.payload.initialStatus !== computed.status ||
+          canonicalChecksum(previous.payload) !== canonicalChecksum({ ...computed.payload, initialStatus: computed.status })))
+        return denied(409, "IDEMPOTENCY_CONFLICT");
+    }
     const degradedScope =
       feature === "f07" && typeof computed.payload.downstreamTarget === "string"
         ? `${tenantId}:${computed.payload.downstreamTarget}`
@@ -382,12 +417,13 @@ function makeHandlers(feature: Batch2FeatureKey, depsOverride?: Batch2HandlerDep
       status: isDegraded ? "degraded" : computed.status,
       payload: {
         ...computed.payload,
+        ...(feature === "f08" ? { initialStatus: computed.status } : {}),
         ...(isDegraded ? { fallbackMode: "deterministic-ses2" } : {}),
       },
     });
 
     const latencyMs = measureLatencyMs(startMs);
-    await deps.repo.appendUsageLedger({
+    if (feature !== "f08" || !replayed) await deps.repo.appendUsageLedger({
       tenantId,
       featureId: meta.featureId,
       actorId,
@@ -451,7 +487,7 @@ function makeHandlers(feature: Batch2FeatureKey, depsOverride?: Batch2HandlerDep
       );
     }
 
-    const parsed = Batch2PatchSchema.safeParse(rawBody);
+    const parsed = (feature === "f08" ? isolationPatch : Batch2PatchSchema).safeParse(rawBody);
     if (!parsed.success) {
       return createNoStoreJsonResponse(
         {
@@ -464,6 +500,11 @@ function makeHandlers(feature: Batch2FeatureKey, depsOverride?: Batch2HandlerDep
       );
     }
 
+    if (feature === "f08") {
+      const row = await deps.repo.isolationById(tenantId, parsed.data.id);
+      if (!row) return denied(403, "TENANT_MISMATCH");
+      if (!verifyIsolation(row, tenantId)) return denied(409, "INVALID_STATE");
+    }
     const updated = await deps.repo.updateWithOptimisticLock(feature, {
       tenantId,
       id: parsed.data.id,
@@ -563,6 +604,14 @@ function makeHandlers(feature: Batch2FeatureKey, depsOverride?: Batch2HandlerDep
       );
     }
 
+    if (feature === "f08") {
+      const input = isolationDelete.safeParse(rawBody);
+      if (!input.success) return denied(400, "INVALID_DELETE");
+      const row = await deps.repo.isolationById(tenantId, input.data.id);
+      if (!row) return denied(403, "TENANT_MISMATCH");
+      if (row.version !== input.data.expectedVersion || !verifyIsolation(row, tenantId))
+        return denied(409, "INVALID_STATE");
+    }
     const deleted = await deps.repo.deleteById(feature, tenantId, parsed.data.id);
     if (!deleted) {
       return createNoStoreJsonResponse(
@@ -600,6 +649,19 @@ function makeHandlers(feature: Batch2FeatureKey, depsOverride?: Batch2HandlerDep
   ): (request: Request) => Promise<Response> {
     return async (request: Request): Promise<Response> => {
       try {
+        if (feature === "f08") {
+          const headers = request.headers;
+          const key = headers.get("x-api-key");
+          const bearer = headers.get("authorization");
+          const cookies = headers.get("cookie") ?? "";
+          if ((key && bearer) || ((key || bearer) && /(?:^|;\s*)multica_(auth|session)=/.test(cookies)))
+            return denied(403, "AMBIGUOUS_CREDENTIALS");
+          const targets = new URL(request.url).searchParams.getAll("tenantId");
+          if (targets.length > 1 || (targets.length && targets[0] !== headers.get("x-workspace-id")))
+            return denied(403, "TENANT_MISMATCH");
+          if (request.method === "POST" && !headers.get("idempotency-key")?.trim())
+            return denied(400, "IDEMPOTENCY_KEY_REQUIRED");
+        }
         return await handler(request);
       } catch (err) {
         const deps = await getDeps();

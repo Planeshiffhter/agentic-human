@@ -1386,3 +1386,60 @@ it("isolates encrypted pair signals, rolls back a failed answer and ends on memb
     await owner.query('DELETE FROM "user" WHERE id=$1',[guest]);
   }
 });
+
+it("isolates runtime namespaces, warm downloads and versioned updates through both workspace URLs", async () => {
+  const primary = await import("../app/api/v2/r11/workspace-isolation/route");
+  const alias = await import("../app/api/v2/agentic_human/enterprise-workspace-isolation/route");
+  const input = { schemaVersion: 1, isolateName: "private", capabilities: ["tenant:export", "tenant:kv:read"] };
+  const create = (tenant = a, body: object = input, key = "same-name") => request("POST", body, tenant, key);
+  const download = (tenant: typeof a, id: string, version = 1) => new Request(
+    "https://app.example.test/?export=" + id + "&version=" + version,
+    {headers: request("GET", undefined, tenant).headers},
+  );
+  expect((await primary.POST(create(a,input,""))).status).toBe(400);
+  expect((await alias.POST(create(a,{...input,tenantId:b}))).status).toBe(400);
+  expect((await primary.POST(create(a,{...input,capabilities:["OTHER"]}))).status).toBe(400);
+  const responses = await Promise.all([primary.POST(create()),alias.POST(create())]);
+  expect(responses.map(r=>r.status).sort()).toEqual([200,201]);
+  const {record:one} = await responses[0].json();
+  const {record:two} = await (await alias.POST(create(b))).json();
+  expect(one.id).not.toEqual(two.id);
+  expect((await primary.POST(create(a,{...input,isolateName:"changed"}))).status).toBe(409);
+  const file = await primary.GET(download(a,one.id));
+  expect(file.status).toBe(200);
+  expect(file.headers.get("cache-control")).toContain("no-store");
+  const manifest = await file.json();
+  expect(manifest).toMatchObject({tenantId:a, id:one.id, version:1, checksum:one.auditChecksum});
+  expect(manifest.signature).toMatch(/^[a-f0-9]{64}$/);
+  expect(manifest).not.toHaveProperty("idempotencyKey");
+  expect(await (await alias.GET(download(a,one.id))).json()).toEqual(manifest);
+  expect((await alias.GET(download(b,one.id))).status).toBe(403);
+  expect((await (await primary.GET(download(b,two.id))).json()).namespace).not.toEqual(manifest.namespace);
+  const mixed=download(a,one.id);
+  mixed.headers.set("cookie","multica_auth=ambiguous");
+  expect((await alias.GET(mixed)).status).toBe(403);
+  const event = request("GET");
+  event.headers.set("accept","text/event-stream");
+  const stream = await (await alias.GET(event)).text();
+  expect(stream).toContain(one.id);
+  expect(stream).not.toContain(two.id);
+  const patch={id:one.id,expectedVersion:1,status:"suspended"};
+  expect((await alias.PATCH(request("PATCH",patch,b))).status).toBe(403);
+  expect((await primary.PATCH(request("PATCH",{...patch,payloadPatch:{capabilities:["host:fs:read"]}}))).status).toBe(400);
+  expect((await primary.PATCH(request("PATCH",patch))).status).toBe(200);
+  expect((await alias.PATCH(request("PATCH",patch))).status).toBe(409);
+  expect((await primary.GET(download(a,one.id))).status).toBe(409);
+  expect((await alias.GET(download(a,one.id,2))).status).toBe(403);
+  expect((await alias.DELETE(request("DELETE",{id:one.id,expectedVersion:1}))).status).toBe(409);
+  const sql="SELECT units_consumed FROM agentic_human_batch2_usage_ledger WHERE tenant_id=$1 AND feature_id='R11-F08' AND operation='POST'";
+  expect((await owner.query(sql,[a])).rows).toEqual([{units_consumed:1}]);
+  await owner.query("UPDATE agentic_human_core_f08_state_f08 SET payload_json='{}' WHERE id=$1",[two.id]);
+  expect((await primary.GET(download(b,two.id))).status).toBe(409);
+  await owner.query("REVOKE INSERT ON agentic_human_batch2_usage_ledger FROM "+role);
+  try {
+    expect((await alias.POST(create(a,input,"rollback-f08"))).status).toBe(503);
+    expect((await owner.query("SELECT 1 FROM agentic_human_core_f08_state_f08 WHERE tenant_id=$1 AND idempotency_key='rollback-f08'",[a])).rowCount).toBe(0);
+  } finally {
+    await owner.query("GRANT INSERT ON agentic_human_batch2_usage_ledger TO "+role);
+  }
+});
