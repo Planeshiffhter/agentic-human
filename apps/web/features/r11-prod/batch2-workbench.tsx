@@ -2,6 +2,7 @@
 
 import { UnavailableBatch, useInstalledTabs } from "./installed-tabs";
 
+import { PairRoom } from "./pair-room";
 import { workspaceRequest } from "./workspace-request";
 
 import { useCallback, useEffect, useState } from "react";
@@ -62,16 +63,7 @@ const TAB_CONFIG: readonly {
     label: "Voice & Screen Pair",
     endpoint: "/api/v2/r11/voice-pair-mode",
     sampleLabel: "pair-session",
-    buildSampleBody: (label) => ({
-      sessionName: label,
-      downstreamTarget: "webrtc-sfu-us-east",
-      mediaMode: "voice+screen",
-      rtcSessionToken: "rtc-live-token-9876543210",
-      retryAttempt: 1,
-      baseBackoffMs: 250,
-      maxBackoffMs: 5000,
-      status: "active",
-    }),
+    buildSampleBody: () => { throw new Error("Use the consent-based call controls"); },
   },
   {
     key: "f08",
@@ -175,8 +167,8 @@ function InstalledWorkbench({ tabs, initial }: {
   }, [currentTab.endpoint]);
 
   useEffect(() => {
-    void loadRecords();
-  }, [loadRecords]);
+    if (activeTab !== "f07") void loadRecords();
+  }, [activeTab, loadRecords]);
 
   const handleCreate = async () => {
     const label = inputLabel.trim() || currentTab.sampleLabel;
@@ -279,7 +271,7 @@ function InstalledWorkbench({ tabs, initial }: {
             Live tenant-isolated CRUD controls for R11-F06 through R11-F10.
           </p>
         </div>
-        <div className="flex items-center gap-2 text-xs">
+        {activeTab !== "f07" && <div className="flex items-center gap-2 text-xs">
           <span
             data-testid="health-badge"
             className={
@@ -295,7 +287,7 @@ function InstalledWorkbench({ tabs, initial }: {
               {latencyMs}ms
             </span>
           )}
-        </div>
+        </div>}
       </header>
 
       <nav aria-label="Batch 2 features" className="flex flex-wrap gap-2">
@@ -319,6 +311,7 @@ function InstalledWorkbench({ tabs, initial }: {
         ))}
       </nav>
 
+      {activeTab === "f07" ? <PairRoom endpoint={currentTab.endpoint} /> : <>
       <div className="flex flex-wrap items-center gap-2 rounded-lg border p-3">
         <label htmlFor="batch2-label-input" className="sr-only">
           Record label or prompt
@@ -400,6 +393,7 @@ function InstalledWorkbench({ tabs, initial }: {
           ))}
         </ul>
       )}
+      </>}
     </section>
   );
 }
