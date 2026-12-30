@@ -75,6 +75,16 @@ export class PgBatch2Repository {
     return res.rows.map(mapRow);
   }
 
+  async isolationById(tenantId: string, id: string) {
+    const result = await this.db.query<RawBatch2Row>(
+      `SELECT id, tenant_id, idempotency_key, status, payload_json, audit_checksum, version, created_at, updated_at
+         FROM agentic_human_core_f08_state_f08
+        WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
+      [tenantId, id]
+    );
+    return result.rows[0] ? mapRow(result.rows[0]) : null;
+  }
+
   async findByIdempotencyKey(
     feature: Batch2FeatureKey,
     tenantId: string,

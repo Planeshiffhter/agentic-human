@@ -287,6 +287,7 @@ describe("Batch 2 Production Routes (R11-F06 through R11-F10)", () => {
         headers: {
           Cookie: `multica_session=${cookieVal}`,
           "Content-Type": "application/json",
+          "Idempotency-Key": "deny-escape",
         },
         body: JSON.stringify({
           isolateName: "escape-attempt",
@@ -304,6 +305,7 @@ describe("Batch 2 Production Routes (R11-F06 through R11-F10)", () => {
         headers: {
           Cookie: `multica_session=${cookieVal}`,
           "Content-Type": "application/json",
+          "Idempotency-Key": "new-sandbox",
         },
         body: JSON.stringify({
           isolateName: "plugin-sandbox",

@@ -3,6 +3,7 @@
 import { UnavailableBatch, useInstalledTabs } from "./installed-tabs";
 
 import { PairRoom } from "./pair-room";
+import { IsolationPanel } from "./isolation-panel";
 import { workspaceRequest } from "./workspace-request";
 
 import { useCallback, useEffect, useState } from "react";
@@ -141,6 +142,7 @@ function InstalledWorkbench({ tabs, initial }: {
   const currentTab = tabs.find((t) => t.key === activeTab) ?? initial;
 
   const loadRecords = useCallback(async () => {
+    if (currentTab.key === "f08") return;
     setLoading(true);
     setError(null);
     try {
@@ -164,7 +166,7 @@ function InstalledWorkbench({ tabs, initial }: {
     } finally {
       setLoading(false);
     }
-  }, [currentTab.endpoint]);
+  }, [currentTab.endpoint, currentTab.key]);
 
   useEffect(() => {
     if (activeTab !== "f07") void loadRecords();
@@ -271,7 +273,7 @@ function InstalledWorkbench({ tabs, initial }: {
             Live tenant-isolated CRUD controls for R11-F06 through R11-F10.
           </p>
         </div>
-        {activeTab !== "f07" && <div className="flex items-center gap-2 text-xs">
+        {activeTab !== "f07" && currentTab.key !== "f08" && <div className="flex items-center gap-2 text-xs">
           <span
             data-testid="health-badge"
             className={
@@ -311,7 +313,7 @@ function InstalledWorkbench({ tabs, initial }: {
         ))}
       </nav>
 
-      {activeTab === "f07" ? <PairRoom endpoint={currentTab.endpoint} /> : <>
+      {activeTab === "f07" ? <PairRoom endpoint={currentTab.endpoint} /> : currentTab.key === "f08" ? <IsolationPanel endpoint={currentTab.endpoint} /> : <>
       <div className="flex flex-wrap items-center gap-2 rounded-lg border p-3">
         <label htmlFor="batch2-label-input" className="sr-only">
           Record label or prompt
