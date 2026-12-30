@@ -2,6 +2,7 @@
 
 import { UnavailableBatch, useInstalledTabs } from "./installed-tabs";
 
+import { UsageDashboard } from "./usage-dashboard";
 import { workspaceRequest } from "./workspace-request";
 
 import { useCallback, useEffect, useState } from "react";
@@ -66,14 +67,10 @@ const TAB_CONFIG: readonly {
   {
     key: "f23",
     featureId: "R11-F23",
-    label: "BI Embed Tokens",
+    label: "Workspace usage",
     endpoint: "/api/v2/r11/bi-embed",
-    sampleLabel: "exec-kpi-dash",
-    buildSampleBody: (label) => ({
-      dashboardId: label,
-      viewerScope: "executive",
-      ttlSeconds: 900,
-    }),
+    sampleLabel: "",
+    buildSampleBody: () => ({}),
   },
   {
     key: "f24",
@@ -151,8 +148,8 @@ function InstalledWorkbench({ tabs, initial }: {
   }, [currentTab.endpoint]);
 
   useEffect(() => {
-    void loadRecords();
-  }, [loadRecords]);
+    if (activeTab !== "f23") void loadRecords();
+  }, [activeTab, loadRecords]);
 
   const handleCreate = async () => {
     const label = inputLabel.trim() || currentTab.sampleLabel;
@@ -255,7 +252,7 @@ function InstalledWorkbench({ tabs, initial }: {
             Live tenant-isolated CRUD controls for R11-F21 through R11-F25.
           </p>
         </div>
-        <div className="flex items-center gap-2 text-xs">
+        {activeTab !== "f23" && <div className="flex items-center gap-2 text-xs">
           <span
             data-testid="health-badge"
             className={
@@ -269,7 +266,7 @@ function InstalledWorkbench({ tabs, initial }: {
           {latencyMs !== null && (
             <span className="rounded-md bg-muted px-2 py-1 font-mono">{latencyMs}ms</span>
           )}
-        </div>
+        </div>}
       </header>
 
       <nav aria-label="Batch 5 features" className="flex flex-wrap gap-2">
@@ -292,6 +289,8 @@ function InstalledWorkbench({ tabs, initial }: {
           </button>
         ))}
       </nav>
+
+      {activeTab === "f23" ? <UsageDashboard endpoint={currentTab.endpoint} /> : <>
 
       <div className="flex flex-wrap items-center gap-2 rounded-lg border p-3">
         <label htmlFor="batch5-label-input" className="sr-only">
@@ -374,6 +373,7 @@ function InstalledWorkbench({ tabs, initial }: {
           ))}
         </ul>
       )}
+      </>}
     </section>
   );
 }

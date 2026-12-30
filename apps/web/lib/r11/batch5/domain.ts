@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { canonicalChecksum, hmacSha256Hex, sha256Hex } from "../crypto";
+import { canonicalChecksum, sha256Hex } from "../crypto";
 import type { Batch5FeatureKey } from "./repository";
 
 export interface Batch5FeatureMeta {
@@ -78,12 +78,10 @@ export const F22CreateSchema = z.object({
   status: z.enum(["active", "synced", "degraded"]).default("synced"),
 });
 
-export const F23CreateSchema = z.object({
-  dashboardId: z.string().min(1).max(160),
-  viewerScope: z.enum(["executive", "team", "readonly"]).default("executive"),
-  ttlSeconds: z.number().int().min(60).max(3600).default(900),
-  scheduleCron: z.string().min(5).max(80).optional(),
-  status: z.enum(["active", "minted", "expired"]).default("minted"),
+export const F23CreateSchema = z.strictObject({
+  dashboardId: z.literal("workspace-usage"),
+  viewerScope: z.enum(["executive", "team", "readonly"]).default("readonly"),
+  ttlSeconds: z.int().min(30).max(300).default(120),
 });
 
 export const F24CreateSchema = z.object({
@@ -173,46 +171,6 @@ export function mergeCrdtStateVectors(
   return {
     mergedClock,
     snapshotDigest: canonicalChecksum(mergedClock),
-  };
-}
-
-/**
- * R11-F23: Short-lived HMAC-SHA256 signed BI embed token (HS256 compact JWS format).
- */
-export function mintSignedBiEmbedToken(
-  input: {
-    readonly tenantId: string;
-    readonly dashboardId: string;
-    readonly viewerScope: string;
-    readonly ttlSeconds: number;
-  },
-  signingSecret: string
-): {
-  readonly token: string;
-  readonly expiresAtIso: string;
-  readonly tokenFingerprint: string;
-} {
-  const nowSec = Math.floor(Date.now() / 1000);
-  const expSec = nowSec + input.ttlSeconds;
-  const headerB64 = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" }), "utf8").toString(
-    "base64url"
-  );
-  const payloadB64 = Buffer.from(
-    JSON.stringify({
-      tid: input.tenantId,
-      did: input.dashboardId,
-      scope: input.viewerScope,
-      iat: nowSec,
-      exp: expSec,
-    }),
-    "utf8"
-  ).toString("base64url");
-  const sig = hmacSha256Hex(`${headerB64}.${payloadB64}`, signingSecret);
-  const token = `${headerB64}.${payloadB64}.${sig}`;
-  return {
-    token,
-    expiresAtIso: new Date(expSec * 1000).toISOString(),
-    tokenFingerprint: sha256Hex(token).slice(0, 16),
   };
 }
 

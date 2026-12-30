@@ -1,3 +1,4 @@
+import { embedHandlers } from "./embed";
 import { withR11Runtime } from "../runtime";
 import { randomUUID } from "node:crypto";
 import {
@@ -20,11 +21,9 @@ import {
   evaluateFeatureFlagBucket,
   F21CreateSchema,
   F22CreateSchema,
-  F23CreateSchema,
   F24CreateSchema,
   F25CreateSchema,
   mergeCrdtStateVectors,
-  mintSignedBiEmbedToken,
   renderDeterministicReportAst,
 } from "./domain";
 import { PgBatch5Repository, type Batch5FeatureKey } from "./repository";
@@ -50,10 +49,9 @@ function measureLatencyMs(startMs: number): number {
 }
 
 function computeEnrichedPayload(
-  feature: Batch5FeatureKey,
+  feature: Exclude<Batch5FeatureKey, "f23">,
   rawBody: unknown,
-  tenantId: string,
-  signingSecret: string
+  tenantId: string
 ):
   | { readonly ok: true; readonly status: string; readonly payload: Record<string, unknown> }
   | { readonly ok: false; readonly statusCode: 400; readonly code: string; readonly message: string } {
@@ -101,39 +99,6 @@ function computeEnrichedPayload(
         activeEditors: parsed.data.activeEditors,
         mergedClock: merged.mergedClock,
         snapshotDigest: merged.snapshotDigest,
-      },
-    };
-  }
-
-  if (feature === "f23") {
-    const parsed = F23CreateSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return {
-        ok: false,
-        statusCode: 400,
-        code: "VALIDATION_ERROR",
-        message: parsed.error.issues[0]?.message ?? "Invalid R11-F23 payload",
-      };
-    }
-    const minted = mintSignedBiEmbedToken(
-      {
-        tenantId,
-        dashboardId: parsed.data.dashboardId,
-        viewerScope: parsed.data.viewerScope,
-        ttlSeconds: parsed.data.ttlSeconds,
-      },
-      signingSecret
-    );
-    return {
-      ok: true,
-      status: parsed.data.status,
-      payload: {
-        dashboardId: parsed.data.dashboardId,
-        viewerScope: parsed.data.viewerScope,
-        ttlSeconds: parsed.data.ttlSeconds,
-        expiresAtIso: minted.expiresAtIso,
-        embedToken: minted.token,
-        tokenFingerprint: minted.tokenFingerprint,
       },
     };
   }
@@ -197,11 +162,13 @@ export function createBatch5RouteHandlers(
   feature: Batch5FeatureKey,
   depsOverride?: Batch5HandlerDeps
 ) {
-  if (depsOverride) return makeHandlers(feature, depsOverride);
-  return withR11Runtime(feature, makeHandlers(feature));
+  const handlers = feature === "f23"
+    ? embedHandlers(async () => depsOverride ?? resolveDefaultDeps())
+    : makeHandlers(feature, depsOverride);
+  return depsOverride ? handlers : withR11Runtime(feature, handlers);
 }
 
-function makeHandlers(feature: Batch5FeatureKey, depsOverride?: Batch5HandlerDeps) {
+function makeHandlers(feature: Exclude<Batch5FeatureKey, "f23">, depsOverride?: Batch5HandlerDeps) {
   const meta = BATCH5_FEATURES[feature];
 
   async function getDeps(): Promise<Batch5HandlerDeps> {
@@ -304,7 +271,7 @@ function makeHandlers(feature: Batch5FeatureKey, depsOverride?: Batch5HandlerDep
       );
     }
 
-    const computed = computeEnrichedPayload(feature, rawBody, tenantId, deps.signingSecret);
+    const computed = computeEnrichedPayload(feature, rawBody, tenantId);
     if (!computed.ok) {
       return createNoStoreJsonResponse(
         { error: { code: computed.code, message: computed.message } },
