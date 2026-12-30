@@ -2,6 +2,7 @@
 
 import { UnavailableBatch, useInstalledTabs } from "./installed-tabs";
 
+import { EdgePanel } from "./edge-panel";
 import { workspaceRequest } from "./workspace-request";
 
 import { useCallback, useEffect, useState } from "react";
@@ -34,7 +35,7 @@ const TAB_CONFIG: readonly {
   readonly label: string;
   readonly endpoint: string;
   readonly sampleLabel: string;
-  readonly buildSampleBody: (label: string) => Record<string, unknown>;
+  readonly buildSampleBody?: (label: string) => Record<string, unknown>;
 }[] = [
   {
     key: "f21",
@@ -42,13 +43,7 @@ const TAB_CONFIG: readonly {
     label: "Edge Caching Perf",
     endpoint: "/api/v2/r11/edge-perf",
     sampleLabel: "edge-bench-01",
-    buildSampleBody: (label) => ({
-      benchmarkName: label,
-      p95BaselineMs: 200,
-      p95OptimizedMs: 95,
-      cacheHits: 850,
-      cacheMisses: 150,
-    }),
+
   },
   {
     key: "f22",
@@ -113,6 +108,38 @@ function InstalledWorkbench({ tabs, initial }: {
   readonly initial: (typeof TAB_CONFIG)[number];
 }) {
   const [activeTab, setActiveTab] = useState<Batch5TabKey>(initial.key);
+  const currentTab = tabs.find((t) => t.key === activeTab) ?? initial;
+  return (
+    <>
+      <nav aria-label="Batch 5 features" className="flex flex-wrap gap-2">
+        {tabs.map((tab) => (
+          <button
+            key={tab.key}
+            type="button"
+            aria-pressed={tab.key === activeTab}
+            onClick={() => {
+              setActiveTab(tab.key);
+            }}
+            className={
+              tab.key === activeTab
+                ? "rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground"
+                : "rounded-md border px-3 py-1.5 text-sm font-medium hover:bg-muted"
+            }
+          >
+            {tab.featureId}: {tab.label}
+          </button>
+        ))}
+      </nav>
+      {currentTab.key === "f21" ? (
+        <EdgePanel endpoint={currentTab.endpoint} />
+      ) : (
+        <RecordPanel key={currentTab.key} currentTab={currentTab} />
+      )}
+    </>
+  );
+}
+
+function RecordPanel({ currentTab }: { currentTab: (typeof TAB_CONFIG)[number] }) {
   const [records, setRecords] = useState<readonly Batch5ApiRecord[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -121,8 +148,6 @@ function InstalledWorkbench({ tabs, initial }: {
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
   const [inputLabel, setInputLabel] = useState<string>("");
   const [submitting, setSubmitting] = useState<boolean>(false);
-
-  const currentTab = tabs.find((t) => t.key === activeTab) ?? initial;
 
   const loadRecords = useCallback(async () => {
     setLoading(true);
@@ -155,6 +180,7 @@ function InstalledWorkbench({ tabs, initial }: {
   }, [loadRecords]);
 
   const handleCreate = async () => {
+    if (!currentTab.buildSampleBody) return;
     const label = inputLabel.trim() || currentTab.sampleLabel;
     setSubmitting(true);
     setError(null);
@@ -272,26 +298,7 @@ function InstalledWorkbench({ tabs, initial }: {
         </div>
       </header>
 
-      <nav aria-label="Batch 5 features" className="flex flex-wrap gap-2">
-        {tabs.map((tab) => (
-          <button
-            key={tab.key}
-            type="button"
-            aria-pressed={tab.key === activeTab}
-            onClick={() => {
-              setActiveTab(tab.key);
-              setStatusMessage(null);
-            }}
-            className={
-              tab.key === activeTab
-                ? "rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground"
-                : "rounded-md border px-3 py-1.5 text-sm font-medium hover:bg-muted"
-            }
-          >
-            {tab.featureId}: {tab.label}
-          </button>
-        ))}
-      </nav>
+
 
       <div className="flex flex-wrap items-center gap-2 rounded-lg border p-3">
         <label htmlFor="batch5-label-input" className="sr-only">

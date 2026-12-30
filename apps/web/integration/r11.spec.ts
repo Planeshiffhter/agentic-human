@@ -15,6 +15,8 @@ import { createBatch1RouteHandlers } from "../lib/r11/batch1/route-factory";
 import { createBatch2RouteHandlers } from "../lib/r11/batch2/route-factory";
 import { createBatch3RouteHandlers } from "../lib/r11/batch3/route-factory";
 import { createBatch4RouteHandlers } from "../lib/r11/batch4/route-factory";
+import * as edge from "../app/api/v2/r11/edge-perf/route";
+import * as edgeAlias from "../app/api/v2/agentic_human/edge-caching-streaming-latency-optimization/route";
 import { createBatch5RouteHandlers } from "../lib/r11/batch5/route-factory";
 import { createBatch6RouteHandlers } from "../lib/r11/batch6/route-factory";
 import { createBatch7RouteHandlers } from "../lib/r11/batch7/route-factory";
@@ -441,6 +443,57 @@ function download(workspace = a, changes = {}, route = cacheAlias) {
   return route.GET(new Request("https://app.example.test/api/v2/r11/build-cache?" +
     new URLSearchParams({ ...address, ...changes }), { headers: request("GET", undefined, workspace).headers }));
 }
+
+it("isolates F21 rollups across aliases, invalidates changes and denies access after revocation", async () => {
+  const body = { benchmarkName: "cold", p95BaselineMs: 110, p95OptimizedMs: 40 };
+  const create = () => request("POST", body, a, "edge-1");
+  const writes = await Promise.all([edge.POST(create()), edgeAlias.POST(create())]);
+  expect(writes.map(r => r.status).sort()).toEqual([200, 201]);
+  const { record } = await writes[0]!.json();
+  expect((await edge.POST(request("POST", { ...body, p95OptimizedMs: 30 }, a, "edge-1"))).status).toBe(409);
+  const get = async (route: typeof edge, tenant = a) => {
+    const response = await route.GET(request("GET", undefined, tenant));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    return response.json();
+  };
+  const reads = await Promise.all([get(edge), get(edgeAlias), get(edge)]);
+  expect(reads.map(r => r.edge.cache).sort()).toEqual(["hit", "hit", "miss"]);
+  expect(reads[0].records[0].id).toBe(record.id);
+  expect((await get(edgeAlias, b)).records).toEqual([]);
+  const patch = (expectedVersion: number) => request("PATCH", { id: record.id, status: "disabled", expectedVersion });
+  expect((await edgeAlias.PATCH(patch(1))).status).toBe(200);
+  expect((await edge.PATCH(patch(1))).status).toBe(409);
+  expect((await get(edge)).edge.cache).toBe("miss");
+  expect((await get(edgeAlias)).records[0].status).toBe("disabled");
+  await owner.query("DELETE FROM member WHERE workspace_id=$1 AND user_id=$2", [a, user]);
+  try {
+    for (const route of [edge, edgeAlias]) {
+      const denied = await route.GET(request("GET"));
+      expect([401, 403]).toContain(denied.status);
+      expect(await denied.text()).not.toContain(record.id);
+    }
+  } finally {
+    await owner.query("INSERT INTO member (workspace_id,user_id,role) VALUES ($1,$2,'owner')", [a,user]);
+  }
+  const stream = request("GET");
+  stream.headers.set("accept", "text/event-stream");
+  expect(await (await edgeAlias.GET(stream)).text()).toContain(record.id);
+  const remove = (expectedVersion: number) => request("DELETE", { id: record.id, expectedVersion });
+  expect((await edge.DELETE(remove(1))).status).toBe(409);
+  expect((await edgeAlias.DELETE(remove(2))).status).toBe(200);
+  expect(await get(edge)).toMatchObject({ records: [], edge: { cache: "miss" } });
+  const ledger = "agentic_human_batch5_usage_ledger";
+  await owner.query("REVOKE INSERT ON " + ledger + " FROM " + role);
+  try {
+    expect((await edge.POST(request("POST", body, a, "rollback"))).status).toBe(503);
+  } finally {
+    await owner.query("GRANT INSERT ON " + ledger + " TO " + role);
+  }
+  expect((await get(edgeAlias)).records).toEqual([]);
+  expect((await owner.query("SELECT count(*)::int AS n FROM " + ledger +
+    " WHERE tenant_id=$1 AND feature_id='R11-F21' AND operation='POST'", [a])).rows[0].n).toBe(1);
+});
 
 it("verifies actual cache bytes across both routes and rejects foreign, stale or corrupted artifacts", async () => {
   const write = (key: string, changes = {}) => cache.POST(request("POST", { ...upload, ...changes }, a, key));

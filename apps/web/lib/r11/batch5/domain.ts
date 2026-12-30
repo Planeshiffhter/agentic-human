@@ -61,13 +61,25 @@ export const BATCH5_FEATURES: Readonly<Record<Batch5FeatureKey, Batch5FeatureMet
   },
 };
 
-export const F21CreateSchema = z.object({
+export const F21CreateSchema = z.strictObject({
   benchmarkName: z.string().min(1).max(160),
   p95BaselineMs: z.number().min(1).max(60_000),
   p95OptimizedMs: z.number().min(0.1).max(60_000),
   cacheHits: z.number().int().min(0).max(100_000_000).default(0),
   cacheMisses: z.number().int().min(0).max(100_000_000).default(0),
   status: z.enum(["active", "target_met", "needs_tuning"]).default("active"),
+});
+
+export const EdgePatchSchema = z.strictObject({
+  id: z.uuid(),
+  expectedVersion: z.number().int().positive(),
+  status: z.enum(["active", "disabled"]),
+  payloadPatch: z.strictObject({}).default({}),
+});
+
+export const EdgeDeleteSchema = z.strictObject({
+  id: z.uuid(),
+  expectedVersion: z.number().int().positive(),
 });
 
 export const F22CreateSchema = z.object({

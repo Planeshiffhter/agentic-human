@@ -338,3 +338,47 @@ describe("Batch 5 Production Routes (R11-F21 through R11-F25)", () => {
     ).toBe(429);
   });
 });
+
+describe("R11-F21 authorized reads and retries", () => {
+  it("never reuses a write key for different benchmark input", async () => {
+    const env = createTestEnv();
+    const api = createBatch5RouteHandlers("f21", env);
+    const submit = (cacheHits: number) => api.POST(new Request("https://app.example.com/api/v2/r11/edge-perf", {
+      method: "POST",
+      headers: { "x-api-key": ADMIN_API_KEY, "Idempotency-Key": "sample" },
+      body: JSON.stringify({ benchmarkName: "docs", p95BaselineMs: 120, p95OptimizedMs: 70, cacheHits }),
+    }));
+    expect((await submit(10)).status).toBe(201);
+    expect((await submit(10)).status).toBe(200);
+    expect((await submit(11)).status).toBe(409);
+    expect(env.ledger).toHaveLength(1);
+  });
+
+  it("does not let a generic patch replace measured data or tenant metadata", async () => {
+    const env = createTestEnv();
+    const api = createBatch5RouteHandlers("f21", env);
+    const response = await api.PATCH(new Request("https://app.example.com/api/v2/r11/edge-perf", {
+      method: "PATCH",
+      headers: { "x-api-key": ADMIN_API_KEY },
+      body: JSON.stringify({ id: "9370dfb1-cf01-4fed-80f5-2aff53f9f1a1", expectedVersion: 1,
+        status: "active", payloadPatch: { targetMet: true, tenantId: "another" } }),
+    }));
+    expect(response.status).toBe(400);
+    expect(env.ledger).toHaveLength(0);
+  });
+});
+
+it("denies a conflicting workspace on every edge mutation before parsing a body or charging", async () => {
+  const env = createTestEnv();
+  const handlers = createBatch5RouteHandlers("f21", env);
+  for (const method of ["POST", "PATCH", "DELETE"] as const) {
+    const request = new Request("https://app.example.com/api/v2/r11/edge-perf?tenantId=tenant-beta", {
+      method, headers: { "x-api-key": ADMIN_API_KEY, "x-workspace-id": "tenant-alpha" },
+      body: "{}",
+    });
+    const response = await handlers[method](request);
+    expect(response.status).toBe(403);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+  }
+  expect(env.ledger).toHaveLength(0);
+});

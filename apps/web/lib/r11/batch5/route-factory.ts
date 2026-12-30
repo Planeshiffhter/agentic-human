@@ -7,7 +7,9 @@ import {
   workspaceForFailure,
   type AuthLookupPort,
 } from "../auth-guard";
-import { getValidatedSigningSecret } from "../crypto";
+import { edgeSummaryStore } from "../admission";
+import { EdgeSummaries, edgePolicy } from "./edge";
+import { canonicalChecksum, getValidatedSigningSecret } from "../crypto";
 import { getR11PgExecutor } from "../db";
 import {
   BATCH5_FEATURES,
@@ -18,6 +20,8 @@ import {
   buildBatch5SseStream,
   evaluateEdgePerfBenchmark,
   evaluateFeatureFlagBucket,
+  EdgePatchSchema,
+  EdgeDeleteSchema,
   F21CreateSchema,
   F22CreateSchema,
   F23CreateSchema,
@@ -30,6 +34,7 @@ import {
 import { PgBatch5Repository, type Batch5FeatureKey } from "./repository";
 
 export interface Batch5HandlerDeps {
+  readonly edge?: EdgeSummaries;
   readonly repo: PgBatch5Repository;
   readonly authLookup: AuthLookupPort;
   readonly signingSecret: string;
@@ -39,6 +44,7 @@ export interface Batch5HandlerDeps {
 async function resolveDefaultDeps(): Promise<Batch5HandlerDeps> {
   const db = await getR11PgExecutor();
   return {
+    edge: new EdgeSummaries(db, edgeSummaryStore, getValidatedSigningSecret()),
     repo: new PgBatch5Repository(db),
     authLookup: createPgAuthLookup(db),
     signingSecret: getValidatedSigningSecret(),
@@ -72,6 +78,7 @@ function computeEnrichedPayload(
       ok: true,
       status: perf.targetMet ? "target_met" : "needs_tuning",
       payload: {
+        inputChecksum: canonicalChecksum(parsed.data),
         benchmarkName: parsed.data.benchmarkName,
         p95BaselineMs: parsed.data.p95BaselineMs,
         p95OptimizedMs: parsed.data.p95OptimizedMs,
@@ -236,6 +243,7 @@ function makeHandlers(feature: Batch5FeatureKey, depsOverride?: Batch5HandlerDep
       );
     }
 
+    const edge = feature === "f21" ? await deps.edge?.read(tenantId, edgePolicy(request)) : undefined;
     const records = await deps.repo.listByTenant(feature, tenantId);
     const latencyMs = measureLatencyMs(startMs);
     await deps.repo.appendUsageLedger({
@@ -262,7 +270,8 @@ function makeHandlers(feature: Batch5FeatureKey, depsOverride?: Batch5HandlerDep
         featureId: meta.featureId,
         tenantId,
         contract: meta.contract,
-        degradedMode: deps.resilience?.isDegraded(tenantId) ?? false,
+        edge,
+        degradedMode: edge?.cache === "fallback" || (deps.resilience?.isDegraded(tenantId) ?? false),
         latencyMs,
         records,
       },
@@ -274,6 +283,7 @@ function makeHandlers(feature: Batch5FeatureKey, depsOverride?: Batch5HandlerDep
     const startMs = performance.now();
     const deps = await getDeps();
     const auth = await enforceR11AuthGuard(request, {
+      targetTenantId: new URL(request.url).searchParams.get("tenantId") ?? undefined,
       requiredRole: "member",
       lookup: deps.authLookup,
       signingSecret: deps.signingSecret,
@@ -325,8 +335,12 @@ function makeHandlers(feature: Batch5FeatureKey, depsOverride?: Batch5HandlerDep
       },
     });
 
+    if (feature === "f21" && replayed && record.payload.inputChecksum !== computed.payload.inputChecksum) {
+      return createNoStoreJsonResponse({ error: { code: "KEY_CONFLICT" } }, 409);
+    }
+    if (feature === "f21" && !replayed) await deps.edge?.invalidate(tenantId);
     const latencyMs = measureLatencyMs(startMs);
-    await deps.repo.appendUsageLedger({
+    if (feature !== "f21" || !replayed) await deps.repo.appendUsageLedger({
       tenantId,
       featureId: meta.featureId,
       actorId,
@@ -360,6 +374,7 @@ function makeHandlers(feature: Batch5FeatureKey, depsOverride?: Batch5HandlerDep
     const startMs = performance.now();
     const deps = await getDeps();
     const auth = await enforceR11AuthGuard(request, {
+      targetTenantId: new URL(request.url).searchParams.get("tenantId") ?? undefined,
       requiredRole: "member",
       lookup: deps.authLookup,
       signingSecret: deps.signingSecret,
@@ -390,7 +405,7 @@ function makeHandlers(feature: Batch5FeatureKey, depsOverride?: Batch5HandlerDep
       );
     }
 
-    const parsed = Batch5PatchSchema.safeParse(rawBody);
+    const parsed = (feature === "f21" ? EdgePatchSchema : Batch5PatchSchema).safeParse(rawBody);
     if (!parsed.success) {
       return createNoStoreJsonResponse(
         {
@@ -426,6 +441,7 @@ function makeHandlers(feature: Batch5FeatureKey, depsOverride?: Batch5HandlerDep
       );
     }
 
+    if (feature === "f21") await deps.edge?.invalidate(tenantId);
     const latencyMs = measureLatencyMs(startMs);
     await deps.repo.appendUsageLedger({
       tenantId,
@@ -458,6 +474,7 @@ function makeHandlers(feature: Batch5FeatureKey, depsOverride?: Batch5HandlerDep
     const startMs = performance.now();
     const deps = await getDeps();
     const auth = await enforceR11AuthGuard(request, {
+      targetTenantId: new URL(request.url).searchParams.get("tenantId") ?? undefined,
       requiredRole: "admin",
       lookup: deps.authLookup,
       signingSecret: deps.signingSecret,
@@ -501,8 +518,14 @@ function makeHandlers(feature: Batch5FeatureKey, depsOverride?: Batch5HandlerDep
       );
     }
 
-    const deleted = await deps.repo.deleteById(feature, tenantId, parsed.data.id);
-    if (!deleted) {
+    if (feature === "f21") {
+      const deletion = EdgeDeleteSchema.safeParse(rawBody);
+      if (!deletion.success) return createNoStoreJsonResponse({ error: { code: "VALIDATION_ERROR" } }, 400);
+      if (!await deps.repo.deleteBenchmark(tenantId, deletion.data.id, deletion.data.expectedVersion)) {
+        return createNoStoreJsonResponse({ error: { code: "OPTIMISTIC_LOCK_CONFLICT" } }, 409);
+      }
+      await deps.edge?.invalidate(tenantId);
+    } else if (!await deps.repo.deleteById(feature, tenantId, parsed.data.id)) {
       return createNoStoreJsonResponse(
         { error: { code: "NOT_FOUND", message: "Record not found for tenant" } },
         404
@@ -538,7 +561,7 @@ function makeHandlers(feature: Batch5FeatureKey, depsOverride?: Batch5HandlerDep
     return async (request: Request): Promise<Response> => {
       try {
         return await handler(request);
-      } catch (err) {
+      } catch {
         const deps = await getDeps();
         const tenantKey = workspaceForFailure(request);
         if (tenantKey) deps.resilience?.recordFailure(tenantKey);
@@ -547,7 +570,7 @@ function makeHandlers(feature: Batch5FeatureKey, depsOverride?: Batch5HandlerDep
             error: {
               code: "PERSISTENCE_ERROR",
               message:
-                err instanceof Error ? err.message : "Database operation failed",
+                "Database operation failed",
             },
           },
           503

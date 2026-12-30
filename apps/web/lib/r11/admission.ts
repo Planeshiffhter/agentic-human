@@ -58,3 +58,17 @@ export async function recordFailure(scope: string) {
   const client = await redis();
   await client.eval(fail, { keys: [scope + ":errors"], arguments: [randomUUID()] });
 }
+
+// Keep admission and performance summaries in distinct namespaces. Consumers
+// only get the three commands needed for expiring, workspace-scoped summaries.
+export const edgeSummaryStore = {
+  async read(key: string) {
+    return (await redis()).get(key);
+  },
+  async write(key: string, value: string, seconds: number) {
+    await (await redis()).set(key, value, { EX: seconds });
+  },
+  async remove(key: string) {
+    await (await redis()).del(key);
+  },
+};

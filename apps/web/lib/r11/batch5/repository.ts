@@ -193,6 +193,15 @@ export class PgBatch5Repository {
     return { ok: true, record: mapRow(updatedRow) };
   }
 
+  async deleteBenchmark(tenantId: string, id: string, version: number) {
+    const result = await this.db.query(
+      `DELETE FROM agentic_human_perf_benchmark_runs_f21
+        WHERE tenant_id = $1 AND id = $2 AND version = $3 RETURNING id`,
+      [tenantId, id, version]
+    );
+    return result.rowCount === 1;
+  }
+
   async deleteById(feature: Batch5FeatureKey, tenantId: string, id: string): Promise<boolean> {
     const table = this.tableFor(feature);
     const res = await this.db.query<{ id: string }>(
