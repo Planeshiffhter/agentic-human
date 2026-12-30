@@ -7,6 +7,13 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as archive from "../app/api/v2/r11/storage-partitions/route";
+import * as archiveAlias from "../app/api/v2/agentic_human/postgres-object-store-partitioning-backup/route";
+import {randomBytes} from "node:crypto";
+import {readdirSync,statSync,writeFileSync} from "node:fs";
+import {Client} from "pg";
+import {maintain,restore} from "../scripts/storage/backup";
+import {privateObjects} from "../scripts/storage/objects";
 import * as cache from "../app/api/v2/r11/build-cache/route";
 import * as cacheAlias from "../app/api/v2/agentic_human/polyglot-hermetic-build-cache-sharing-bazel-cargo-pnpm/route";
 import { Pool } from "pg";
@@ -522,6 +529,94 @@ it("rolls back cache writes and fails closed when accounting or access is unavai
     await owner.query("INSERT INTO member (workspace_id, user_id, role) VALUES ($1,$2,'owner')", [b, user]);
   }
 });
+
+it("archives and restores only the selected workspace month, retaining verified encrypted objects",async()=>{
+ const month="2024-02";
+ const body={periodMonth:month,tableName:"activity_log",retentionDays:7};
+ const create=(key:string,tenant=a)=>archive.POST(request("POST",body,tenant,key));
+ const responses=await Promise.all([create("archive"),archiveAlias.POST(request("POST",body,a,"archive"))]);
+ expect(responses.map(r=>r.status).sort()).toEqual([200,201]);
+ const {record}=await responses[0]!.json();
+ expect((await archive.POST(request("POST",{...body,retentionDays:21},a,"archive"))).status).toBe(409);
+ const cancel={schemaVersion:1,id:record.id,expectedVersion:1,action:"cancel"};
+ expect((await archive.PATCH(request("PATCH",cancel,b))).status).toBe(404);
+ expect((await archive.DELETE(request("DELETE",{...cancel,expectedVersion:9}))).status).toBe(409);
+ await owner.query("REVOKE INSERT ON agentic_human_batch4_usage_ledger FROM "+role);
+ try{expect((await create("rollback")).status).toBe(503)}
+ finally{await owner.query("GRANT INSERT ON agentic_human_batch4_usage_ledger TO "+role)}
+ expect((await owner.query("SELECT count(*)::int n FROM agentic_human_storage_partition_catalog_f17 WHERE tenant_id=$1",[a])).rows[0].n).toBe(1);
+ expect((await owner.query("SELECT sum(units_consumed)::int n FROM agentic_human_batch4_usage_ledger WHERE tenant_id=$1 AND feature_id='R11-F17'",[a])).rows[0].n).toBe(1);
+ const database="r11_recover_"+randomUUID().replaceAll("-","");
+ const dir=mkdtempSync(join(tmpdir(),"r11-cold-"));
+ const key=randomBytes(32).toString("hex");
+ const store=await privateObjects(dir,key);
+ const dest=new URL(url!);dest.pathname="/"+database;
+ const db=new Client({connectionString:url});
+ const clean=new Client({connectionString:dest.toString()});
+ await db.connect();
+ let created=false;
+ try{
+  await owner.query("CREATE DATABASE "+database);
+  created=true;
+  await clean.connect();
+  await db.query(`INSERT INTO activity_log(workspace_id,action,created_at,details)
+    SELECT $1,'private-event-'||n,'2024-02-29 11:20:10.000001Z'::timestamptz + n*interval '1 microsecond','{"large":9007199254740993}'::jsonb
+    FROM generate_series(1,131)n`,[a]);
+  await db.query(`INSERT INTO activity_log(workspace_id,action,created_at) VALUES
+    ($1,'other-month','2024-03-01 00:00:00Z'),($2,'other-workspace','2024-02-19 00:00:00Z')`,[a,b]);
+  await expect(maintain(db,store,b,record.id)).rejects.toThrow("Unknown snapshot");
+  await db.query("UPDATE member SET role='member' WHERE workspace_id=$1",[a]);
+  try{
+   expect((await create("denied")).status).toBe(403);
+   await expect(maintain(db,store,a,record.id)).rejects.toThrow("revoked");
+  }finally{await db.query("UPDATE member SET role='owner' WHERE workspace_id=$1",[a])}
+  const cli=execFileSync(process.execPath,["--import","tsx","scripts/storage/run.ts","maintain",a],{
+   env:{...process.env,R11_BACKUP_ROOT:dir,R11_BACKUP_KEY:key,R11_ARCHIVE_DATABASE_URL:url!},encoding:"utf8",timeout:15000,
+  });
+  expect(cli).toContain(record.id+" backed_up");
+  expect(await maintain(db,store,a,record.id)).toBe("backed_up");
+  const response=await (await archiveAlias.GET(request("GET"))).json();
+  const proof=response.records[0].payload;
+  expect(proof.count).toBe(131);expect(proof.checksum).toMatch(/^[a-f0-9]{64}$/);
+  expect(JSON.stringify(response)).not.toContain("generation");
+  expect((await archive.DELETE(request("DELETE",cancel))).status).toBe(409);
+  const names=readdirSync(dir);expect(names).toHaveLength(4);
+  for(const name of names){
+   const file=join(dir,name);
+   expect(statSync(file).mode&0o077).toBe(0);
+   expect(readFileSync(file).includes("private-event")).toBe(false);
+  }
+  expect((await db.query("SELECT has_schema_privilege($1,'r11_storage','USAGE') AS permitted",[role])).rows[0].permitted).toBe(false);
+  await expect(restore(db,clean,await privateObjects(dir,randomBytes(32).toString("hex")),a,record.id)).rejects.toThrow();
+  const other=(await (await create("keep-neighbor")).json()).record;
+  expect(await maintain(db,store,a,other.id)).toBe("backed_up");
+  const file=join(dir,names[0]!);
+  const saved=readFileSync(file);
+  writeFileSync(file,saved.subarray(0,saved.length-1));
+  await expect(restore(db,clean,store,a,record.id)).rejects.toThrow();
+  expect((await clean.query("SELECT to_regnamespace('r11_recovery') AS schema")).rows[0].schema).toBeNull();
+  const clock=vi.spyOn(Date,"now").mockReturnValue(Date.parse(proof.expiresAt)+1);
+  try{
+   await expect(maintain(db,store,a,record.id)).rejects.toThrow();
+   expect((await db.query("SELECT count(*)::int n FROM r11_storage.archive WHERE snapshot=$1",[record.id])).rows[0].n).toBe(131);
+   writeFileSync(file,saved);
+   expect(await maintain(db,store,a,record.id)).toBe("archived");
+   expect((await db.query("SELECT count(*)::int n FROM r11_storage.archive WHERE snapshot=$1",[record.id])).rows[0].n).toBe(0);
+  }finally{clock.mockRestore()}
+  expect((await db.query("SELECT count(*)::int n FROM r11_storage.archive WHERE snapshot=$1",[other.id])).rows[0].n).toBe(131);
+  const verified=await restore(db,clean,store,a,record.id);
+  expect(verified).toEqual({version:1,count:131,pages:3,checksum:proof.checksum});
+  await owner.query("DELETE FROM r11_storage.archive WHERE snapshot=$1",[other.id]);
+  const restored=(await clean.query("SELECT count(*)::int n, bool_and(workspace_id=$1 AND details->>'large'='9007199254740993' AND action LIKE 'private-event-%') AS valid FROM r11_recovery.activity_log",[a])).rows[0];
+  expect(restored).toEqual({n:131,valid:true});
+  await expect(restore(db,clean,store,a,record.id)).rejects.toThrow("empty");
+  console.info("Reconciled activity backup",verified.count,verified.checksum);
+ }finally{
+  await clean.end();await db.end();
+  if(created)await owner.query("DROP DATABASE "+database);
+  rmSync(dir,{recursive:true,force:true});
+ }
+},30000);
 
 it("restores the pnpm workspace catalog build byte for byte and measures its hot path", async () => {
   const directory = mkdtempSync(join(tmpdir(), "r11-cache-"));

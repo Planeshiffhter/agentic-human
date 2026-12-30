@@ -73,13 +73,12 @@ export const F16CreateSchema = z.object({
   status: z.enum(["active", "frozen", "revoked"]).default("frozen"),
 });
 
-export const F17CreateSchema = z.object({
-  tableName: z.string().min(1).max(120),
-  bucketCount: z.number().int().min(2).max(256).default(16),
-  periodMonth: z.string().regex(/^\d{4}-\d{2}$/),
-  retentionDays: z.number().int().min(7).max(3650).default(90),
-  backupObjectPrefix: z.string().min(1).max(256).default("s3://r11-backups"),
-  status: z.enum(["active", "planned", "backed_up"]).default("planned"),
+export const F17CreateSchema = z.strictObject({
+  tableName:z.enum(["activity_log","execution_logs","agent_executions"]).default("activity_log"),
+  bucketCount:z.literal(16).default(16),
+  periodMonth:z.string().regex(/^(?:19|20|21)\d{2}-(?:0[1-9]|1[012])$/),
+  retentionDays:z.number().int().min(7).max(3650).default(90),
+  status:z.literal("planned").default("planned"),
 });
 
 export const F18CreateSchema = z.object({
@@ -157,33 +156,14 @@ export function buildFrozenSdkGrant(input: {
   };
 }
 
-/**
- * R11-F17: Deterministic tenant-hash + time-range partition planner.
+/** R11-F17. Compatibility names refer to the workspace activity log.
+ * The operator uses fixed SQL and a private store. API fields never name
+ * a source relation, path or external destination.
  */
-export function computeStoragePartitionPlan(input: {
-  readonly tenantId: string;
-  readonly tableName: string;
-  readonly bucketCount: number;
-  readonly periodMonth: string;
-  readonly backupObjectPrefix: string;
-}): {
-  readonly hashBucket: number;
-  readonly partitionName: string;
-  readonly backupManifestUri: string;
-  readonly manifestChecksum: string;
-} {
-  const digest = sha256Hex(`${input.tenantId}:${input.tableName}`);
-  const hashBucket = parseInt(digest.slice(0, 8), 16) % Math.max(2, input.bucketCount);
-  const safeMonth = input.periodMonth.replace("-", "_");
-  const safeTable = input.tableName.toLowerCase().replace(/[^a-z0-9_]/g, "_");
-  const partitionName = `${safeTable}_p${String(hashBucket).padStart(3, "0")}_${safeMonth}`;
-  const backupManifestUri = `${input.backupObjectPrefix.replace(/\/$/, "")}/${partitionName}/manifest.json`;
-  return {
-    hashBucket,
-    partitionName,
-    backupManifestUri,
-    manifestChecksum: sha256Hex(`${partitionName}:${input.tenantId}`),
-  };
+export function computeStoragePartitionPlan(input:z.infer<typeof F17CreateSchema>&{tenantId:string}){
+ const hashBucket=parseInt(sha256Hex(input.tenantId).slice(0,2),16)%16;
+ const suffix="p"+String(hashBucket).padStart(3,"0")+"_"+input.periodMonth.replace("-","_");
+ return {source:"activity_log",hashBucket,partitionName:input.tableName+"_"+suffix,physicalPartition:"activity_"+suffix};
 }
 
 /**

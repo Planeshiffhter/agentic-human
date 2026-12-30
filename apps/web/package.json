@@ -11,6 +11,9 @@
     "typecheck": "tsc --noEmit",
     "typegen": "next typegen",
     "lint": "eslint .",
+    "storage:maintain": "node --import tsx scripts/storage/run.ts maintain",
+    "storage:restore": "node --import tsx scripts/storage/run.ts restore",
+    "storage:benchmark": "node --import tsx scripts/storage/benchmark.ts",
     "test": "vitest run",
     "mdx": "fumadocs-mdx",
     "postinstall": "fumadocs-mdx"
