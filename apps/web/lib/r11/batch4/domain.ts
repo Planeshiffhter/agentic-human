@@ -88,13 +88,21 @@ export const F18CreateSchema = z.object({
   status: z.enum(["active", "sealed", "rotated"]).default("sealed"),
 });
 
-export const F19CreateSchema = z.object({
-  templateName: z.string().min(1).max(160),
-  sourceFormat: z.enum(["json", "markdown", "csv", "linear"]).default("json"),
-  completedSteps: z.array(z.string().min(1).max(80)).max(20).default([]),
-  totalSteps: z.number().int().min(1).max(20).default(4),
-  importedItemCount: z.number().int().min(0).max(5000).default(0),
-  status: z.enum(["active", "in_progress", "completed"]).default("in_progress"),
+export const F19CreateSchema = z.strictObject({
+  templateName: z
+    .string()
+    .trim()
+    .min(1)
+    .max(100)
+    .refine((value) => value.isWellFormed() && !value.includes("\0")),
+  sourceFormat: z.enum(["json", "csv", "markdown", "linear"]).default("json"),
+  sourceId: z
+    .string()
+    .trim()
+    .min(1)
+    .max(80)
+    .regex(/^[A-Za-z0-9_.-]+$/),
+  content: z.string().trim().min(1).max(262144),
 });
 
 export const F20CreateSchema = z.object({
@@ -178,27 +186,6 @@ export function sealVaultSecret(secretPayload: string, signingSecret: string): {
     ciphertext: encryptAes256Gcm(secretPayload, signingSecret),
     integritySha256: sha256Hex(secretPayload),
     byteLength: Buffer.byteLength(secretPayload, "utf8"),
-  };
-}
-
-/**
- * R11-F19: Progressive disclosure onboarding progress calculator.
- */
-export function computeOnboardingProgress(
-  completedSteps: readonly string[],
-  totalSteps: number
-): {
-  readonly uniqueCompleted: number;
-  readonly progressPercent: number;
-  readonly isComplete: boolean;
-} {
-  const uniqueCompleted = new Set(completedSteps).size;
-  const clamped = Math.min(uniqueCompleted, totalSteps);
-  const progressPercent = Math.round((clamped / Math.max(1, totalSteps)) * 100);
-  return {
-    uniqueCompleted: clamped,
-    progressPercent,
-    isComplete: clamped >= totalSteps,
   };
 }
 

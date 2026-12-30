@@ -1,4 +1,5 @@
 import { archiveHandlers } from "./archive-handlers";
+import { importerHandlers } from "./importer-handlers";
 import { withR11Runtime } from "../runtime";
 import { randomUUID } from "node:crypto";
 import {
@@ -18,11 +19,9 @@ import {
   buildBatch4CloudEvent,
   buildBatch4SseStream,
   buildFrozenSdkGrant,
-  computeOnboardingProgress,
   evaluateBillingEntitlement,
   F16CreateSchema,
   F18CreateSchema,
-  F19CreateSchema,
   F20CreateSchema,
   sealVaultSecret,
 } from "./domain";
@@ -113,32 +112,6 @@ function computeEnrichedPayload(
     };
   }
 
-  if (feature === "f19") {
-    const parsed = F19CreateSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return {
-        ok: false,
-        statusCode: 400,
-        code: "VALIDATION_ERROR",
-        message: parsed.error.issues[0]?.message ?? "Invalid R11-F19 payload",
-      };
-    }
-    const progress = computeOnboardingProgress(parsed.data.completedSteps, parsed.data.totalSteps);
-    return {
-      ok: true,
-      status: progress.isComplete ? "completed" : "in_progress",
-      payload: {
-        templateName: parsed.data.templateName,
-        sourceFormat: parsed.data.sourceFormat,
-        importedItemCount: parsed.data.importedItemCount,
-        uniqueCompleted: progress.uniqueCompleted,
-        totalSteps: parsed.data.totalSteps,
-        progressPercent: progress.progressPercent,
-        isComplete: progress.isComplete,
-      },
-    };
-  }
-
   const parsed = F20CreateSchema.safeParse(rawBody);
   if (!parsed.success) {
     return {
@@ -181,6 +154,7 @@ function makeHandlers(feature: Batch4FeatureKey, depsOverride?: Batch4HandlerDep
   }
 
   if(feature==="f17")return archiveHandlers(getDeps);
+  if(feature==="f19")return importerHandlers(getDeps);
 
   async function GET(request: Request): Promise<Response> {
     const startMs = performance.now();

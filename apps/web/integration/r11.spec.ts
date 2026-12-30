@@ -32,6 +32,8 @@ import { createBatch9RouteHandlers } from "../lib/r11/batch9/route-factory";
 import { createBatch10RouteHandlers } from "../lib/r11/batch10/route-factory";
 import { createBatch11RouteHandlers } from "../lib/r11/batch11/route-factory";
 import { createBatch12RouteHandlers } from "../lib/r11/batch12/route-factory";
+import * as onboard from "../app/api/v2/r11/onboarding-importer/route";
+import * as onboardAlias from "../app/api/v2/agentic_human/zero-friction-importer-interactive-templates/route";
 import * as graph from "../app/api/v2/r11/codebase-map/route";
 import * as graphAlias from "../app/api/v2/agentic_human/legacy-codebase-archaeological-map-r42-graph-sync/route";
 import { createBatch13RouteHandlers } from "../lib/r11/batch13/route-factory";
@@ -765,6 +767,140 @@ it("atomically replaces a symbol index and rejects stale or foreign graph reads"
   const usage = await owner.query("SELECT sum(units)::int AS units FROM agentic_human_batch13_usage_ledger WHERE tenant_id=$1 AND feature_id='R11-F62'", [a]);
   expect(usage.rows[0].units).toBe(2);
 });
+
+it("resumes a failed import through either URL without duplicate issues, counters or usage", async () => {
+  await owner.query("GRANT INSERT, SELECT(id) ON issue TO " + role);
+  // The issue index trigger upserts the transaction's change marker.
+  await owner.query(
+    "GRANT INSERT, UPDATE(workspace_id,change_xid,changed_at), SELECT(entity_id,entity_type,workspace_id,change_xid,changed_at) ON search_index_change TO " +
+      role,
+  );
+  const prefix = "import-" + randomUUID();
+  const rows = Array.from({ length: 27 }, (_, i) => ({
+    id: "T-" + i,
+    title: prefix + "-" + i,
+  }));
+  const source = {
+    templateName: "Sprint",
+    sourceId: "team",
+    sourceFormat: "json",
+    content: JSON.stringify([
+      ...rows,
+      rows[0],
+      { id: "bad", title: "" },
+      { ...rows[1], title: "changed" },
+    ]),
+  };
+  const create = (key: string) => onboard.POST(request("POST", source, a, key));
+  const init = await Promise.all([
+    create("work"),
+    onboardAlias.POST(request("POST", source, a, "work")),
+  ]);
+  expect(init.map((r) => r.status).sort()).toEqual([200, 201]);
+  const { record } = await init[0]!.json();
+  expect(record.payload.invalidRows).toEqual([29]);
+  expect(
+    (
+      await onboard.POST(
+        request("POST", { ...source, sourceId: "wrong" }, a, "work"),
+      )
+    ).status,
+  ).toBe(409);
+  const matches = async () =>
+    (
+      await owner.query(
+        "SELECT id FROM issue WHERE workspace_id=$1 AND title LIKE $2",
+        [a, prefix + "%"],
+      )
+    ).rows;
+  const counter = async () =>
+    (await owner.query("SELECT issue_counter FROM workspace WHERE id=$1", [a]))
+      .rows[0].issue_counter;
+  const baseline = await counter();
+  const next = (version: number, ws = a, id = record.id) =>
+    request(
+      "PATCH",
+      { schemaVersion: 1, action: "resume", id, expectedVersion: version },
+      ws,
+    );
+  expect((await matches()).length).toBe(0);
+  expect((await onboardAlias.PATCH(next(1, b))).status).toBe(404);
+  const first = await onboard.PATCH(next(1));
+  expect(first.status).toBe(200);
+  expect((await first.json()).record.payload.importedItemCount).toBe(25);
+  expect((await matches()).length).toBe(25);
+  expect(await counter()).toBe(baseline + 25);
+  const jobs = (await (await onboardAlias.GET(request("GET"))).json()).records;
+  expect(jobs).toHaveLength(1);
+  expect(jobs[0].payload.cursor).toBe(25);
+  expect(jobs[0].payload.pending).toBeUndefined();
+  await owner.query(
+    "REVOKE INSERT ON agentic_human_batch4_usage_ledger FROM " + role,
+  );
+  try {
+    expect((await onboard.PATCH(next(2))).status).toBe(503);
+  } finally {
+    await owner.query(
+      "GRANT INSERT ON agentic_human_batch4_usage_ledger TO " + role,
+    );
+  }
+  expect((await matches()).length).toBe(25);
+  expect(await counter()).toBe(baseline + 25);
+  const retried = await Promise.all([
+    onboard.PATCH(next(2)),
+    onboardAlias.PATCH(next(2)),
+  ]);
+  expect(retried.map((r) => r.status).sort()).toEqual([200, 409]);
+  const final = (await retried.find((r) => r.ok)!.json()).record;
+  expect(final.status).toBe("partial");
+  expect(final.payload).toMatchObject({
+    cursor: 30,
+    importedItemCount: 27,
+    failed: 2,
+    duplicates: 1,
+    progressPercent: 100,
+  });
+  expect(
+    final.payload.results.slice(-3).map((r: { outcome: string }) => r.outcome),
+  ).toEqual(["duplicate", "INVALID_ROW", "SOURCE_CHANGED"]);
+  expect(final.payload.results[27].issueId).toBe(
+    final.payload.results[0].issueId,
+  );
+  expect((await matches()).map((v) => v.id).sort()).toEqual(
+    final.payload.results
+      .slice(0, 27)
+      .map((r: { issueId: string }) => r.issueId)
+      .sort(),
+  );
+  expect((await onboardAlias.PATCH(next(3))).status).toBe(409);
+  const again = await Promise.all([create("copy"), create("retry")]);
+  const jobs2 = await Promise.all(
+    again.map(async (response) => (await response.json()).record),
+  );
+  const repeated = await Promise.all(
+    jobs2.map((job) => onboard.PATCH(next(1, a, job.id))),
+  );
+  for (const res of repeated)
+    expect((await res.json()).record.payload.duplicates).toBe(25);
+  expect((await matches()).length).toBe(27);
+  expect(await counter()).toBe(baseline + 27);
+  expect(
+    (
+      await owner.query(
+        "SELECT sum(units_consumed)::int AS n FROM agentic_human_batch4_usage_ledger WHERE tenant_id=$1 AND feature_id='R11-F19'",
+        [a],
+      )
+    ).rows[0].n,
+  ).toBe(27);
+  expect(
+    (await (await onboard.GET(request("GET", undefined, b))).json()).records,
+  ).toEqual([]);
+  expect(await (await onboard.GET(request("GET"))).text()).not.toContain(
+    prefix,
+  );
+  await owner.query("REVOKE INSERT, SELECT(id) ON issue FROM " + role);
+  await owner.query("REVOKE ALL ON search_index_change FROM " + role);
+}, 20000);
 
 it("uses the HTTP retry key in batch 16 and charges just once per distinct create", async () => {
   const handlers = createBatch16Handlers("R11-F76");

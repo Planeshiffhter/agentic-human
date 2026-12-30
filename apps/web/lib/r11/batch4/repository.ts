@@ -1,3 +1,4 @@
+import type { Item } from "./import-source";
 import { canonicalChecksum } from "../crypto";
 import type { PgExecutor } from "../db";
 
@@ -66,6 +67,83 @@ export class PgBatch4Repository {
     const result=await this.db.query<RawBatch4Row>(
       `SELECT * FROM ${this.tableFor("f17")} WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,[tenantId,id]);
     return result.rows[0]?mapRow(result.rows[0]):null;
+  }
+
+  async importHistory(tenant: string, actor: string) {
+    const rows = await this.db.query<RawBatch4Row>(
+      `SELECT * FROM agentic_human_onboarding_progress_f19
+       WHERE tenant_id=$1 AND idempotency_key LIKE 'job:%' AND payload_json->>'owner'=$2 ORDER BY updated_at DESC LIMIT 25`,
+      [tenant, actor],
+    );
+    return rows.rows.map(mapRow);
+  }
+
+  async lockImport(tenant: string, id: string) {
+    const rows = await this.db.query<RawBatch4Row>(
+      `SELECT * FROM agentic_human_onboarding_progress_f19
+       WHERE tenant_id = $1 AND id = $2 AND idempotency_key LIKE 'job:%' FOR UPDATE`,
+      [tenant, id],
+    );
+    return rows.rows[0] ? mapRow(rows.rows[0]) : null;
+  }
+
+  // The surrounding R11 transaction covers source IDs, issue numbers, job
+  // progress and usage. Serialize same-workspace batches across different jobs.
+  async beginImportBatch(tenant: string) {
+    await this.db.query(
+      "SELECT pg_advisory_xact_lock(hashtextextended($1,19))",
+      ["f19:" + tenant],
+    );
+  }
+
+  async importIssue(tenant: string, actor: string, source: string, item: Item) {
+    const idempotencyKey = "map:" + canonicalChecksum([source, item.id]);
+    const digest = canonicalChecksum(item);
+    const existing = await this.findByIdempotencyKey(
+      "f19",
+      tenant,
+      idempotencyKey,
+    );
+    if (existing) {
+      const { tenantId, status, payload, version, auditChecksum } = existing;
+      if (
+        tenantId !== tenant ||
+        status !== "mapped" ||
+        auditChecksum !==
+          canonicalChecksum({
+            tenantId,
+            idempotencyKey,
+            status,
+            payload,
+            version,
+          })
+      )
+        throw Error("Mapping corrupted");
+      if (payload.digest !== digest)
+        return { outcome: "SOURCE_CHANGED" as const };
+      // IDs previously created by other importers are private to their author.
+      return {
+        outcome: "duplicate" as const,
+        issueId: payload.owner === actor ? String(payload.issueId) : null,
+      };
+    }
+    const result = await this.db.query<{ id: string }>(
+      `WITH counter AS (UPDATE workspace SET issue_counter=issue_counter+1
+          WHERE id=$1 RETURNING issue_counter)
+       INSERT INTO issue(workspace_id,number,title,description,priority,status,creator_type,creator_id)
+        SELECT $1,issue_counter,$2,$3,$4,'backlog','member',$5 FROM counter RETURNING id`,
+      [tenant, item.title, item.description, item.priority, actor],
+    );
+    const issueId = result.rows[0]?.id;
+    if (!issueId) throw Error("Issue insert failed");
+    const saved = await this.create("f19", {
+      tenantId: tenant,
+      idempotencyKey,
+      status: "mapped",
+      payload: { owner: actor, issueId, digest },
+    });
+    if (saved.replayed) throw Error("Concurrent mapping");
+    return { outcome: "created" as const, issueId };
   }
 
   async listByTenant(feature: Batch4FeatureKey, tenantId: string): Promise<readonly Batch4Record[]> {

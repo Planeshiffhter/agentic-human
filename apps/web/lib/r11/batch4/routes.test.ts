@@ -32,6 +32,9 @@ function createTestEnv() {
         return { rows: [], rowCount: 1 };
       }
 
+      if (trimmed.startsWith("WITH counter AS") && trimmed.includes("INSERT INTO issue(")) {
+        return {rows:[{id:crypto.randomUUID()}] as unknown as T[],rowCount:1};
+      }
       const tableMatch = /(?:FROM|INTO|UPDATE)\s+(agentic_human_[a-z0-9_]+)/i.exec(trimmed);
       const table = tableMatch?.[1] ?? "unknown";
       const rows = tables.get(table) ?? [];
@@ -55,7 +58,7 @@ function createTestEnv() {
         seq += 1;
         const now = new Date().toISOString();
         const created = {
-          id: table.endsWith("_f17") ? crypto.randomUUID() : `b4-rec-${seq}`,
+          id: (table.endsWith("_f17") || table.endsWith("_f19")) ? crypto.randomUUID() : `b4-rec-${seq}`,
           tenant_id: String(params[0]),
           idempotency_key: String(params[1]),
           status: String(params[2]),
@@ -275,44 +278,127 @@ describe("Batch 4 Production Routes (R11-F16 through R11-F20)", () => {
     expect(body.record.payload.integritySha256).toHaveLength(64);
   });
 
-  it("tracks onboarding progress for R11-F19 and streams SSE", async () => {
+  it("previews imports without writing issues, and streams only the requester's progress", async () => {
     const env = createTestEnv();
-    const f19 = createBatch4RouteHandlers("f19", env);
-
-    const res = await f19.POST(
-      new Request("https://app.example.com/api/v2/r11/onboarding-importer", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${ADMIN_API_KEY}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          templateName: "starter-kanban",
-          sourceFormat: "json",
-          completedSteps: ["a", "b", "c", "d"],
-          totalSteps: 4,
-          importedItemCount: 15,
+    const h = createBatch4RouteHandlers("f19", env);
+    const url = "https://app.test/api/v2/r11/onboarding-importer";
+    const send = (body: unknown, token = ADMIN_API_KEY) =>
+      h.POST(
+        new Request(url, {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer " + token,
+            "idempotency-key": "retry",
+          },
+          body: JSON.stringify(body),
         }),
-      })
-    );
-    expect(res.status).toBe(201);
-    const body = (await res.json()) as {
-      record: { status: string; payload: { progressPercent: number; isComplete: boolean } };
+      );
+    const body = {
+      templateName: "starter",
+      sourceId: "tasks",
+      sourceFormat: "json",
+      content: JSON.stringify([{ id: "1", title: "hidden input" }, { id: "2" }]),
     };
-    expect(body.record.status).toBe("completed");
-    expect(body.record.payload.progressPercent).toBe(100);
-    expect(body.record.payload.isComplete).toBe(true);
-
-    const sse = await f19.GET(
-      new Request("https://app.example.com/api/v2/r11/onboarding-importer", {
+    expect((await send(body, VIEWER_API_KEY)).status).toBe(403);
+    expect((await send({ ...body, importedItemCount: 8 })).status).toBe(400);
+    expect((await send({ ...body, content: "not JSON" })).status).toBe(400);
+    const response = await send(body);
+    expect(response.status).toBe(201);
+    const { record } = await response.json();
+    expect(record.payload).toMatchObject({
+      total: 2,
+      invalidRows: [2],
+      importedItemCount: 0,
+      progressPercent: 0,
+      isComplete: false,
+    });
+    expect(record.status).toBe("preview");
+    expect((await send(body)).status).toBe(200);
+    expect((await send({ ...body, sourceId: "other" })).status).toBe(409);
+    const sse = await h.GET(
+      new Request(url, {
         headers: {
-          Authorization: `Bearer ${ADMIN_API_KEY}`,
+          Authorization: "Bearer " + ADMIN_API_KEY,
           Accept: "text/event-stream",
         },
-      })
+      }),
     );
-    expect(sse.status).toBe(200);
-    expect(await sse.text()).toContain("event: record");
+    const events = await sse.text();
+    expect(events).toContain("event: record");
+    expect(events).not.toContain("hidden input");
+    expect(env.ledger).toHaveLength(0);
+    const act = (args: unknown, method: "PATCH" | "DELETE" = "PATCH") =>
+      h[method](
+        new Request(url, {
+          method,
+          headers: { Authorization: "Bearer " + ADMIN_API_KEY },
+          body: JSON.stringify(args),
+        }),
+      );
+    const cancel = {
+      schemaVersion: 1,
+      id: record.id,
+      expectedVersion: 1,
+      action: "cancel",
+    };
+    expect((await act({ ...cancel, action: "resume" }, "DELETE")).status).toBe(
+      400,
+    );
+    expect((await act({ ...cancel, expectedVersion: 2 })).status).toBe(409);
+    expect((await act(cancel, "DELETE")).status).toBe(200);
+    expect((await act(cancel)).status).toBe(409);
+  });
+
+  it("returns IDs for created issues, reports conflicts and bills only distinct rows", async () => {
+    const env = createTestEnv();
+    const h = createBatch4RouteHandlers("f19", env);
+    const url = "https://app.test/api/v2/r11/onboarding-importer";
+    const headers = {
+      Authorization: "Bearer " + ADMIN_API_KEY,
+      "idempotency-key": "map",
+    };
+    const a = { id: "A", title: "First" };
+    const body = {
+      sourceId: "project",
+      templateName: "Triage",
+      sourceFormat: "json",
+      content: JSON.stringify([a, a, { ...a, title: "Different" }, null]),
+    };
+    const { record } = await (
+      await h.POST(
+        new Request(url, { method: "POST", headers, body: JSON.stringify(body) }),
+      )
+    ).json();
+    const resume = () =>
+      h.PATCH(
+        new Request(url, {
+          method: "PATCH",
+          headers,
+          body: JSON.stringify({
+            schemaVersion: 1,
+            id: record.id,
+            action: "resume",
+            expectedVersion: 1,
+          }),
+        }),
+      );
+    const result = await (await resume()).json();
+    expect(result.record.status).toBe("partial");
+    const p = result.record.payload;
+    expect(p).toMatchObject({
+      importedItemCount: 1,
+      duplicates: 1,
+      failed: 2,
+      progressPercent: 100,
+    });
+    expect(p.results[0].issueId).toBe(p.results[1].issueId);
+    expect(p.results[2].outcome).toBe("SOURCE_CHANGED");
+    expect(p.results[3].outcome).toBe("INVALID_ROW");
+    expect((await resume()).status).toBe(409);
+    expect(env.ledger).toMatchObject([{ units_consumed: 1 }]);
+    const items = await (await h.GET(new Request(url, { headers }))).json();
+    expect(items.records).toHaveLength(1);
+    expect(JSON.stringify(items)).not.toContain("First");
   });
 
   it("calculates billing overage, enforces 409 lock, 429 rate limit, and immutable ledger for R11-F20", async () => {

@@ -1,6 +1,7 @@
 "use client";
 
 import { ArchivePanel } from "./archive-panel";
+import { ImportPanel } from "./import-panel";
 import { UnavailableBatch, useInstalledTabs } from "./installed-tabs";
 
 import { workspaceRequest } from "./workspace-request";
@@ -75,13 +76,10 @@ const TAB_CONFIG: readonly {
     featureId: "R11-F19",
     label: "Onboarding Importer",
     endpoint: "/api/v2/r11/onboarding-importer",
-    sampleLabel: "linear-sprint-template",
-    buildSampleBody: (label) => ({
-      templateName: label,
-      sourceFormat: "json",
-      completedSteps: ["connect", "map"],
-      totalSteps: 4,
-      importedItemCount: 25,
+    sampleLabel: "sprint",
+    buildSampleBody: (sourceId) => ({
+      sourceId, templateName: "Starter", sourceFormat: "json",
+      content: JSON.stringify([{ id: "first", title: "Plan the sprint" }]),
     }),
   },
   {
@@ -122,7 +120,7 @@ function InstalledWorkbench({ tabs, initial }: {
   const currentTab = tabs.find((t) => t.key === activeTab) ?? initial;
 
   const loadRecords = useCallback(async () => {
-    if (currentTab.key === "f17") return;
+    if (currentTab.key === "f17" || currentTab.key === "f19") return;
     setLoading(true);
     setError(null);
     try {
@@ -253,7 +251,7 @@ function InstalledWorkbench({ tabs, initial }: {
             Live tenant-isolated CRUD controls for R11-F16 through R11-F20.
           </p>
         </div>
-        {currentTab.key !== "f17" && <div className="flex items-center gap-2 text-xs">
+        {currentTab.key !== "f17" && currentTab.key !== "f19" && <div className="flex items-center gap-2 text-xs">
           <span
             data-testid="health-badge"
             className={
@@ -290,7 +288,7 @@ function InstalledWorkbench({ tabs, initial }: {
           </button>
         ))}
       </nav>
-      {currentTab.key === "f17" ? <ArchivePanel endpoint={currentTab.endpoint} /> : <>
+      {currentTab.key === "f17" ? <ArchivePanel endpoint={currentTab.endpoint} /> : currentTab.key === "f19" ? <ImportPanel endpoint={currentTab.endpoint} /> : <>
 
       <div className="flex flex-wrap items-center gap-2 rounded-lg border p-3">
         <label htmlFor="batch4-label-input" className="sr-only">
