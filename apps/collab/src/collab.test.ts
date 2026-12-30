@@ -178,6 +178,143 @@ async function internal(path: "write" | "edit" | "flush", body: unknown, name = 
 }
 
 describe("collaboration server", () => {
+  it("shares a pending save only within the same document, workspace and actor", async () => {
+    resetDoc("Shared checkpoint");
+    await connect(ada);
+    const pending = collab.store.checkpoint("ws", NAME, ada);
+    const same = collab.store.checkpoint("ws", NAME, { ...ada });
+    const other = collab.store.checkpoint("ws", NAME, bob);
+    const isolated = collab.store.checkpoint("ws2", NAME, ada);
+    expect(same).toBe(pending);
+    expect(other).not.toBe(pending);
+    expect(isolated).not.toBe(pending);
+    await expect(isolated).rejects.toThrow(NAME);
+    const [proof] = await Promise.all([pending, same, other]);
+    expect(proof?.stateSha256).toMatch(/^[a-f0-9]{64}$/);
+    const fresh = collab.store.checkpoint("ws", NAME, ada);
+    expect(fresh).not.toBe(pending);
+    expect(await fresh).toEqual(proof);
+  });
+
+  it("reads a current durable room without rewriting it and refuses another workspace", async () => {
+    resetDoc("Unloaded");
+    const first = await collab.store.checkpoint("ws", NAME, ada);
+    await waitFor(() => collab.server.hocuspocus.getDocumentsCount() === 0, 3000);
+    const open = vi.spyOn(collab.server.hocuspocus, "openDirectConnection");
+    try {
+      await expect(collab.store.checkpoint("wrong", NAME, ada)).rejects.toThrow(NAME);
+      expect(await collab.store.checkpoint("ws", NAME, ada)).toEqual(first);
+      expect(open).not.toHaveBeenCalled();
+      fake.revision++;
+      fake.content = "Changed externally";
+      const revised = await collab.store.checkpoint("ws", NAME, ada);
+      expect(open).toHaveBeenCalledOnce();
+      expect(revised?.revision).toBe(fake.revision);
+      expect(revised?.stateSha256).not.toBe(first?.stateSha256);
+    } finally {
+      open.mockRestore();
+    }
+  });
+
+  it("drops a failed checkpoint before a retry and captures the next edit", async () => {
+    resetDoc("Before");
+    const editor = await connect(ada);
+    const open = vi.spyOn(collab.server.hocuspocus, "openDirectConnection");
+    try {
+      open.mockImplementationOnce(() => { throw new Error("Unavailable"); });
+      const failed = collab.store.checkpoint("ws", NAME, ada);
+      expect(collab.store.checkpoint("ws", NAME, ada)).toBe(failed);
+      await expect(failed).rejects.toThrow("Unavailable");
+    } finally {
+      open.mockRestore();
+    }
+    const first = await collab.store.checkpoint("ws", NAME, ada);
+    typeInto(editor.document, 0, 6, " after");
+    await waitFor(() => fake.content === "Before after", 3000);
+    const second = await collab.store.checkpoint("ws", NAME, ada);
+    expect(second?.stateSha256).not.toBe(first?.stateSha256);
+    expect(second?.stateVectorHex).not.toBe(first?.stateVectorHex);
+  });
+
+  it("keeps concurrent signed checkpoint controls on a single durable revision", async () => {
+    resetDoc("Control workload");
+    await connect(ada);
+    const headers = { authorization: "Bearer " + ticket(ada), "x-workspace-id": "ws", "x-document": NAME };
+    const url = collabUrl.replace("ws://", "http://") + "/internal/checkpoint";
+    const run = async () => {
+      const response = await fetch(url, { method: "POST", headers });
+      if (response.status !== 200) throw Error("Checkpoint failed " + response.status);
+      return response.text();
+    };
+    const initial = await run();
+    const latencies: number[] = [];
+    const before = performance.now();
+    const count = 600;
+    let peak = process.memoryUsage.rss();
+    const stamps = new Set<string>();
+    await Promise.all(Array.from({ length: 12 }, async () => {
+      for (let i = 0; i < count / 12; i++) {
+        const start = performance.now();
+        stamps.add(await run());
+        latencies.push(performance.now() - start);
+        peak = Math.max(peak, process.memoryUsage.rss());
+      }
+    }));
+    const ops = 1000 * count / (performance.now() - before);
+    expect(stamps).toEqual(new Set([initial]));
+    expect(latencies).toHaveLength(count);
+    const p95 = latencies.sort((a,b) => a-b)[Math.ceil(count * 0.95) - 1]!;
+    console.info("R11-F01 controls", { count, ops, p95, peak });
+  }, 30_000);
+
+  it("checkpoints converged offline edits and restores identical vectors on a fresh replica", async () => {
+    resetDoc("Base");
+    const a = await connect(ada);
+    const b = await connect(bob);
+    const left = new Y.Doc();
+    const right = new Y.Doc();
+    const original = Y.encodeStateAsUpdate(a.document);
+    Y.applyUpdate(left, original);
+    Y.applyUpdate(right, original);
+    typeInto(left, 0, 0, "alpha ");
+    typeInto(right, 0, 4, " beta");
+    Y.applyUpdate(a.document, Y.encodeStateAsUpdate(left));
+    Y.applyUpdate(b.document, Y.encodeStateAsUpdate(right));
+    left.destroy();
+    right.destroy();
+    await waitFor(() => markdown(a.document) === "alpha Base beta" && markdown(b.document) === "alpha Base beta");
+    const checkpoint = (port: number, workspace = "ws", document = NAME, token = ticket(ada)) =>
+      fetch("http://127.0.0.1:" + port + "/internal/checkpoint", {
+        method: "POST",
+        headers: { authorization: "Bearer " + token, "x-workspace-id": workspace, "x-document": document },
+      });
+    const port = collab.server.address.port;
+    expect((await checkpoint(port, "other")).status).toBe(403);
+    expect((await checkpoint(port, "ws", ISSUE_NAME)).status).toBe(403);
+    expect((await checkpoint(port, "ws", NAME, "invalid")).status).toBe(401);
+    const readOnly = signTicket({
+      document: NAME, workspaceId: "ws", actor: ada, readOnly: true, expiresAt: Math.floor(Date.now()/1000)+60,
+    }, SECRET);
+    expect((await checkpoint(port, "ws", NAME, readOnly)).status).toBe(403);
+    const result = await checkpoint(port);
+    expect(result.status).toBe(200);
+    const stamp = await result.json() as { revision: number; stateVectorHex: string; stateSha256: string };
+    expect(stamp.stateVectorHex).toBe(Buffer.from(Y.encodeStateVector(a.document)).toString("hex"));
+    expect(stamp.stateSha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(fake.content).toBe("alpha Base beta");
+    const replica = createCollabServer(
+      { port: 0, secret: SECRET, apiUrl, cdnDomain: "", storeDebounceMs: 100, storeMaxDebounceMs: 400 }, codec, silent,
+    );
+    await replica.server.listen(0);
+    try {
+      const restored = await checkpoint(replica.server.address.port);
+      expect(restored.status).toBe(200);
+      expect(await restored.json()).toEqual(stamp);
+    } finally {
+      await replica.server.destroy();
+    }
+  });
+
   it("syncs two editors typing in the same paragraph and credits both", async () => {
     resetDoc("Hello world\n\nSecond");
     const a = await connect(ada);

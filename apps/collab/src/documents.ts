@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import * as Y from "yjs";
 import type { Document, Hocuspocus } from "@hocuspocus/server";
 import type { DocumentCodec, JSONContent } from "@multica/views/editor/schema/codec";
@@ -37,6 +37,7 @@ export function documentEpoch(doc: Y.Doc): string | undefined {
 const serverOrigin = (actor: Actor) => ({ source: "local" as const, skipStoreHooks: true, context: { actor } });
 
 interface DocState {
+  workspace: string;
   type: DocumentType;
   id: string;
   /** Issues: mentions stored while this session was loaded. An editor saves
@@ -91,6 +92,15 @@ export type WriteResult =
   | { status: "edit_failed"; revision: number; content: string; failure: EditFailure }
   | { status: "too_large"; revision: number }
   | { status: "gone" };
+
+function checkpointProof(doc: Y.Doc, revision: number, bytes: Uint8Array) {
+  return {
+    revision,
+    stateVectorHex: Buffer.from(Y.encodeStateVector(doc)).toString("hex"),
+    stateSha256: createHash("sha256").update(bytes).digest("hex"),
+    bytes: bytes.byteLength,
+  };
+}
 
 class GoneError extends Error {}
 
@@ -167,6 +177,7 @@ export class DocumentStore {
       if (saved.status === "conflict") throw new Error(`${parsed.type} ${parsed.id} changed while loading`);
     }
     this.states.set(name, {
+      workspace: stored.workspace_id,
       type: parsed.type,
       id: parsed.id,
       seenMentions: new Set(),
@@ -208,6 +219,65 @@ export class DocumentStore {
   }
 
   // ---- Server-side writes (agents, CLI, API) -------------------------------
+
+  // Share only overlapping calls with the same authorized principal. Remove
+  // the entry before disconnect queues a store so no later edit can observe
+  // a completed proof. Each caller checks its own ticket before and after.
+  private readonly checkpoints = new Map<string, ReturnType<DocumentStore["saveEpoch"]>>();
+
+  checkpoint(workspace: string, name: string, actor: Actor) {
+    const key = JSON.stringify([workspace, name, actor.type, actor.id]);
+    const pending = this.checkpoints.get(key);
+    if (pending) return pending;
+    const job = Promise.resolve().then(() =>
+      this.saveEpoch(workspace, name, actor, () => this.checkpoints.delete(key)),
+    );
+    this.checkpoints.set(key, job);
+    return job;
+  }
+
+  /** Take a durable proof inside the autosave queue and reject an edit racing I/O. */
+  private async saveEpoch(workspace: string, name: string, actor: Actor, release: () => void) {
+    let connection;
+    try {
+      const parsed = parseDocumentName(name);
+      if (!parsed) throw new GoneError(name);
+      // An unloaded room may already have a current durable epoch. Read it
+      // once and prove the exact saved bytes. Never skip the live queue if
+      // an editor joined while the read was in flight.
+      if (!this.hocuspocus.documents.has(name) && !this.states.has(name)) {
+        const saved = await this.api.load(parsed.type, parsed.id);
+        if (saved?.workspace_id !== workspace) throw new GoneError(name);
+        if (saved.ystate && saved.ystate_revision === saved.revision &&
+            !this.hocuspocus.documents.has(name) && !this.states.has(name)) {
+          const bytes = Buffer.from(saved.ystate, "base64");
+          if (bytes.byteLength <= COMPACT_STATE_MIN_BYTES ||
+              bytes.byteLength <= COMPACT_STATE_RATIO * Buffer.byteLength(saved.content, "utf8")) {
+            const snapshot = new Y.Doc();
+            try {
+              Y.applyUpdate(snapshot, bytes);
+              if (documentEpoch(snapshot)) return checkpointProof(snapshot, saved.revision, bytes);
+            } finally {
+              snapshot.destroy();
+            }
+          }
+        }
+      }
+      connection = await this.hocuspocus.openDirectConnection(name, { actor });
+      const doc = connection.document;
+      return await this.exclusive(name, async () => {
+        const state = this.states.get(name);
+        if (!state || state.workspace !== workspace || !doc) throw new GoneError(name);
+        state.stateBehind = true;
+        const revision = await this.persist(name, doc, state.dirty ? {} : { actor });
+        if (state.dirty || state.stateBehind) return null;
+        return checkpointProof(doc, revision, Y.encodeStateAsUpdate(doc));
+      });
+    } finally {
+      release();
+      await connection?.disconnect();
+    }
+  }
 
   /** Persists pending editor changes now, so a reader sees the live text. */
   async flush(name: string): Promise<{ loaded: boolean; revision?: number }> {

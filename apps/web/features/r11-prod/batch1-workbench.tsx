@@ -2,6 +2,7 @@
 
 import { UnavailableBatch, useInstalledTabs } from "./installed-tabs";
 
+import { Checkpoints } from "./checkpoints";
 import { ExecutionReplay } from "./execution-replay";
 import { workspaceRequest } from "./workspace-request";
 
@@ -247,6 +248,7 @@ function InstalledWorkbench({ tabs, initial }: {
         ))}
       </nav>
 
+      {activeTab === "f01" && <Checkpoints endpoint={currentTab.endpoint} />}
       {activeTab === "f04" ? <ExecutionReplay endpoint={currentTab.endpoint} /> : <>
       <form onSubmit={handleCreate} className="flex flex-wrap gap-2">
         <label htmlFor="r11-create-input" className="sr-only">

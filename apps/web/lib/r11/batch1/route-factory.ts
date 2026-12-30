@@ -1,3 +1,4 @@
+import { documentCheckpoint } from "./checkpoint";
 import { withR11Runtime } from "../runtime";
 import { randomUUID } from "node:crypto";
 import {
@@ -89,6 +90,7 @@ function makeHandlers(feature: Batch1FeatureKey, depsOverride?: Batch1HandlerDep
     const startMs = performance.now();
     const deps = await getDeps();
     const url = new URL(request.url);
+    if (feature === "f01" && url.searchParams.has("roomId")) return documentCheckpoint(request);
     const targetTenantId = url.searchParams.get("tenantId") ?? undefined;
     const auth = await enforceR11AuthGuard(request, {
       requiredRole: feature === "f04" ? "operator" : "viewer",
@@ -160,6 +162,9 @@ function makeHandlers(feature: Batch1FeatureKey, depsOverride?: Batch1HandlerDep
       );
     }
 
+    if (feature === "f01" && rawBody && typeof rawBody === "object" && "schemaVersion" in rawBody) {
+      return documentCheckpoint(request, rawBody);
+    }
     const parsed = parseCreatePayload(feature, rawBody);
     if (!parsed.success) {
       return createNoStoreJsonResponse(
@@ -205,6 +210,9 @@ function makeHandlers(feature: Batch1FeatureKey, depsOverride?: Batch1HandlerDep
     const suppliedKey = request.headers.get("idempotency-key")?.trim();
     if (feature === "f04" && !suppliedKey) {
       return createNoStoreJsonResponse({ error: { code: "MISSING_IDEMPOTENCY_KEY" } }, 400);
+    }
+    if (feature === "f01" && suppliedKey?.startsWith("checkpoint/")) {
+      return createNoStoreJsonResponse({ error: { code: "RESERVED_IDEMPOTENCY_KEY" } }, 400);
     }
     const idempotencyKey = feature === "f04" ? `note/${actorId}/${suppliedKey}` : suppliedKey || randomUUID();
     const existing = await deps.repo.findByIdempotencyKey(
@@ -395,6 +403,9 @@ function makeHandlers(feature: Batch1FeatureKey, depsOverride?: Batch1HandlerDep
         429
       );
     }
+    if (feature === "f01" && parsed.data.id.startsWith("checkpoint/")) {
+      return createNoStoreJsonResponse({ error: { code: "IMMUTABLE_CHECKPOINT" } }, 409);
+    }
     const existing = await deps.repo.getById(feature, tenantId, parsed.data.id);
     if (!existing) {
       return createNoStoreJsonResponse(
@@ -511,6 +522,9 @@ function makeHandlers(feature: Batch1FeatureKey, depsOverride?: Batch1HandlerDep
       );
     }
 
+    if (feature === "f01" && parsed.data.id.startsWith("checkpoint/")) {
+      return createNoStoreJsonResponse({ error: { code: "IMMUTABLE_CHECKPOINT" } }, 409);
+    }
     const deleted = await deps.repo.softDelete(
       feature,
       auth.principal.tenantId,

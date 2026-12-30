@@ -210,7 +210,7 @@ export class PgBatch1Repository {
     const table = TABLE_BY_FEATURE[feature];
     const safeLimit = Math.max(1, Math.min(limit, 200));
     const res = await this.db.query<RawRow>(
-      `SELECT * FROM ${table} WHERE tenant_id = $1 AND deleted_at IS NULL ORDER BY updated_at DESC LIMIT $2`,
+      `SELECT * FROM ${table} WHERE tenant_id = $1 AND deleted_at IS NULL ${feature === "f01" ? "AND id NOT LIKE 'checkpoint/%'" : ""} ORDER BY updated_at DESC LIMIT $2`,
       [tenantId, safeLimit]
     );
     return res.rows.map(mapRow);

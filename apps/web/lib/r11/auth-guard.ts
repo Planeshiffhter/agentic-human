@@ -191,7 +191,7 @@ export function signSessionCookieValue(
   return `${encoded}.${sig}`;
 }
 
-function parseCookieHeader(cookieHeader: string | null, name: string): string | null {
+export function parseCookieHeader(cookieHeader: string | null, name: string): string | null {
   if (!cookieHeader) return null;
   const segments = cookieHeader.split(";");
   for (const segment of segments) {

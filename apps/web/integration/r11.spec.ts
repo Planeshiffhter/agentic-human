@@ -711,3 +711,94 @@ it("serializes replay appends across both route names and rejects forged, stale 
     await fresh.end();
   }
 });
+
+it("requires a fresh document ticket, deduplicates checkpoints and hides private rooms", async () => {
+  const primary = await import("../app/api/v2/r11/sync-hub/route");
+  const alias = await import("../app/api/v2/agentic_human/yjs-hocuspocus-shared-crdt-sync-hub/route");
+  const roomId = randomUUID();
+  const document = "doc:" + roomId;
+  const input = { schemaVersion: 1, roomId, documentTitle: "Demo", nodes: ["prepare", "store"],
+    edges: [{ from: "prepare", to: "store" }] };
+  const send = (method: string, body?: object, workspace = a) =>
+    new Request("https://app.example.test/?roomId=" + roomId, {
+      method, headers: {"x-workspace-id": workspace, "idempotency-key": "doc-write", "x-csrf-token":"session-proof", cookie: "multica_auth=session; unrelated=private"},
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  let allowed = true;
+  let writes = 0;
+  let unavailable = false;
+  vi.stubEnv("REMOTE_API_URL", "https://go.example.test");
+  vi.stubEnv("R11_COLLAB_ORIGIN", "https://collab.example.test");
+  const network = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, options) => {
+    const headers = new Headers(options?.headers);
+    expect(options?.redirect).toBe("error");
+    if (String(url) === "https://go.example.test/api/me") return Response.json({id: user});
+    if (String(url) === "https://go.example.test/api/docs/" + roomId + "/collab-ticket") {
+      expect(headers.get("cookie")).toBe("multica_auth=session");
+      expect(headers.get("x-csrf-token")).toBe("session-proof");
+      if (!allowed || headers.get("x-workspace-id") !== a) return new Response(null, {status: 403});
+      return Response.json({enabled:true, token:"temporary", document});
+    }
+    expect(String(url)).toBe("https://collab.example.test/internal/checkpoint");
+    expect(headers.has("cookie")).toBe(false);
+    expect(headers.has("x-csrf-token")).toBe(false);
+    expect(headers.get("authorization")).toBe("Bearer temporary");
+    expect(headers.get("x-document")).toBe(document);
+    writes++;
+    if (unavailable) return new Response(null, {status: 503});
+    return Response.json({document, revision:9, bytes:42, stateSha256:"f".repeat(64), stateVectorHex:"0102"});
+  });
+  try {
+    const missing=send("GET"); missing.headers.delete("x-csrf-token");
+    expect((await primary.GET(missing)).status).toBe(403);
+    expect((await primary.POST(send("POST", {...input, stateVectorHex:"0102"}))).status).toBe(400);
+    expect((await primary.POST(send("POST", {...input, edges:[{from:"store",to:"store"}]}))).status).toBe(400);
+    expect((await primary.POST(send("POST", input, b))).status).toBe(403);
+    const stream = send("GET");
+    stream.headers.set("accept","text/event-stream");
+    const response = await primary.GET(stream);
+    expect(response.status).toBe(200);
+    const reader = response.body!.getReader();
+    const decode = async () => new TextDecoder().decode((await reader.read()).value);
+    expect(await decode()).toContain('"items":[]');
+    const pair = await Promise.all([primary.POST(send("POST",input)),alias.POST(send("POST",input))]);
+    expect(pair.map(w=>w.status).sort()).toEqual([200,201]);
+    expect(writes).toBe(1);
+    expect(await decode()).toContain("event: refresh");
+    expect((await reader.read()).done).toBe(true);
+    const seen = await (await alias.GET(send("GET"))).json();
+    expect(seen.items[0].payloadJson).toMatchObject({revision:9,stateVectorHex:"0102",stateSha256:"f".repeat(64)});
+    expect(JSON.stringify(seen)).not.toContain("temporary");
+    const id = seen.items[0].id;
+    expect(await (await primary.GET(request("GET"))).text()).not.toContain(id);
+    expect((await primary.POST(send("POST",{...input,documentTitle:"Changed"}))).status).toBe(409);
+    expect((await primary.PATCH(send("PATCH",{id,status:"completed",expectedVersion:1}))).status).toBe(409);
+    expect((await alias.DELETE(send("DELETE",{id}))).status).toBe(409);
+    unavailable = true;
+    const retry = () => {
+      const req = send("POST", input);
+      req.headers.set("idempotency-key","recovery");
+      return req;
+    };
+    const start = performance.now();
+    const failed = await primary.POST(retry());
+    console.info("F01 fallback ms", performance.now() - start);
+    expect(failed.status).toBe(503);
+    expect(failed.headers.get("retry-after")).toBe("1");
+    expect(await failed.json()).toMatchObject({
+      error:{code:"OWN06_PROVIDER_UNAVAILABLE",retryable:true,degraded_fallback_used:true},
+      lastVerified:{id, payloadJson:{revision:9}},
+    });
+    expect(writes).toBe(5);
+    expect((await (await alias.GET(send("GET"))).json()).items).toHaveLength(1);
+    unavailable = false;
+    expect((await alias.POST(retry())).status).toBe(201);
+    expect((await primary.POST(retry())).status).toBe(200);
+    allowed = false;
+    expect((await alias.GET(send("GET"))).status).toBe(403);
+    expect((await primary.POST(send("POST",input))).status).toBe(403);
+    expect(writes).toBe(6);
+  } finally {
+    network.mockRestore();
+  }
+});
