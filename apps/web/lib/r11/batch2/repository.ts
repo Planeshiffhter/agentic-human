@@ -219,6 +219,21 @@ export class PgBatch2Repository {
   /**
    * Append-only immutable usage ledger: DELETE on feature records NEVER refunds or deletes ledger entries.
    */
+  async routerHistory(tenantId:string, actorId:string) {
+    const result=await this.db.query<RawBatch2Row>(
+       `SELECT * FROM agentic_human_ai_routing_traces_f10 WHERE tenant_id = $1
+          AND payload_json->>'actorId' = $2 AND status <> 'deleted'
+        ORDER BY updated_at DESC, id LIMIT 100`,[tenantId,actorId]);
+    return result.rows.map(mapRow);
+  }
+
+  async lockRoute(tenantId:string,id:string) {
+    const result=await this.db.query<RawBatch2Row>(
+       `SELECT * FROM agentic_human_ai_routing_traces_f10
+          WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,[tenantId,id]);
+    return result.rows[0]?mapRow(result.rows[0]):null;
+  }
+
   async appendUsageLedger(entry: {
     readonly tenantId: string;
     readonly featureId: string;

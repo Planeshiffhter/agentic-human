@@ -3,7 +3,11 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Batch2Workbench } from "./batch2-workbench";
 
+vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "tenant-alpha" }));
+vi.mock("@multica/core/platform", () => ({ getCurrentWsId: () => "tenant-alpha" }));
+
 afterEach(() => {
+  vi.unstubAllGlobals();
   cleanup();
   vi.restoreAllMocks();
 });
@@ -112,9 +116,12 @@ describe("Batch2Workbench UI", () => {
     });
 
     fireEvent.click(screen.getByRole("button", { name: /R11-F10/i }));
+    fireEvent.click(screen.getByRole("button", {name:"Refresh history"}));
 
     await waitFor(() => {
-      expect(screen.getByRole("alert").textContent).toContain("Authentication required");
+      expect(screen.getByRole("alert").textContent).toContain("Workspace access denied");
+      expect(fetchMock.mock.calls[1]?.[0]).toBe("/api/v2/r11/ai-router-dlp");
+      expect(fetchMock.mock.calls[1]?.[1]?.headers.get("x-workspace-id")).toBe("tenant-alpha");
     });
   });
 });

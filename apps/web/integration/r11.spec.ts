@@ -1,3 +1,5 @@
+import * as routeAi from "../app/api/v2/r11/ai-router-dlp/route";
+import * as routeAiAlias from "../app/api/v2/agentic_human/r38-unified-ai-router-dlp-guardrails/route";
 import * as replay from "../app/api/v2/r11/execution-replay/route";
 import * as replayAlias from "../app/api/v2/agentic_human/agent-execution-replay-audit-trail/route";
 import { createHmac, randomUUID } from "node:crypto";
@@ -1386,3 +1388,69 @@ it("isolates encrypted pair signals, rolls back a failed answer and ends on memb
     await owner.query('DELETE FROM "user" WHERE id=$1',[guest]);
   }
 });
+
+it("executes the sanitized R38 request once across both endpoints, rolls back billing and fences replay", async()=>{
+ const secret=randomUUID();
+ const auth=randomUUID();
+ const upstream:string[]=[];
+ const keys:string[]=[];
+ let drop=false;
+ const provider=createServer(async(req,res)=>{
+   let raw="";
+   for await(const part of req)raw+=part;
+   upstream.push(raw);
+   keys.push(String(req.headers["idempotency-key"]));
+   if(req.url!=="/v1/chat/completions"||req.headers.authorization!=="Bearer "+auth||req.headers["x-workspace-id"]!==a){
+     res.writeHead(403).end();return;
+   }
+   if(drop){res.destroy();return}
+   if(JSON.parse(raw).model==="preferred"){res.writeHead(429).end();return}
+   res.setHeader("content-type","application/json");
+   const reply=JSON.stringify({model:"secondary",choices:[{message:{content:"Contact target@example.test"},finish_reason:"stop"}],usage:{prompt_tokens:5,completion_tokens:3,total_tokens:8}});
+   res.write(reply.slice(0,reply.indexOf("@")));
+   res.end(reply.slice(reply.indexOf("@")));
+ });
+ await new Promise<void>(resolve=>provider.listen(0,"127.0.0.1",resolve));
+ const address=provider.address();
+ if(!address||typeof address==="string")throw Error("Missing address");
+ vi.stubEnv("R11_R38_ORIGIN","http://127.0.0.1:"+address.port);
+ vi.stubEnv("R11_R38_TOKEN",auth);
+ vi.stubEnv("R11_R38_MODELS",JSON.stringify(["preferred","secondary"].map((modelId,i)=>({modelId,costPer1kTokensUsd:.01,qualityScore:1,expectedLatencyMs:10+i}))));
+ const payload={schemaVersion:1,promptText:"Secret sk-proj-"+secret+" abc@example.test",dlpMode:"redact"};
+ const count=async()=>(await owner.query("SELECT count(*)::int n,sum(units_consumed)::int units FROM agentic_human_batch2_usage_ledger WHERE tenant_id=$1 AND feature_id='R11-F10' AND operation='POST'",[a])).rows[0];
+ try{
+  expect((await routeAi.POST(request("POST",{...payload,dlpMode:"block"},a,"block"))).status).toBe(400);
+  expect((await routeAi.POST(request("POST",{...payload,candidates:[]},a,"unsafe"))).status).toBe(400);
+  expect(upstream).toHaveLength(0);
+  const [one,two]=await Promise.all([routeAi.POST(request("POST",payload,a,"route")),routeAiAlias.POST(request("POST",payload,a,"route"))]);
+  expect([one.status,two.status].sort()).toEqual([200,201]);
+  const {record}=await one.json();
+  expect((await two.json()).record.id).toBe(record.id);
+  expect(record.payload.fallbackUsed).toBe(true);
+  expect(record.payload.responseText).toContain("[REDACTED:EMAIL]");
+  expect(upstream).toHaveLength(2);
+  expect(keys[1]).toEqual(keys[0]);
+  expect(JSON.stringify([record,...upstream])).not.toContain(secret);
+  expect(JSON.stringify([record,...upstream])).not.toContain("@example.test");
+  expect(await count()).toEqual({n:1,units:8});
+  expect((await routeAi.POST(request("POST",{...payload,promptText:"new"},a,"route"))).status).toBe(409);
+  expect((await (await routeAiAlias.GET(request("GET",undefined,b))).json()).records).toEqual([]);
+  const patch={id:record.id,status:"completed",expectedVersion:1};
+  expect((await routeAi.PATCH(request("PATCH",patch,b))).status).toBe(404);
+  expect((await routeAi.PATCH(request("PATCH",{...patch,payloadPatch:{responseText:"forged"}}))).status).toBe(400);
+  expect((await routeAi.PATCH(request("PATCH",patch))).status).toBe(200);
+  expect((await routeAiAlias.PATCH(request("PATCH",patch))).status).toBe(409);
+  drop=true;
+  expect((await routeAi.POST(request("POST",payload,a,"lost"))).status).toBe(503);
+  expect(upstream).toHaveLength(3);
+  drop=false;
+  await owner.query("REVOKE INSERT ON agentic_human_batch2_usage_ledger FROM "+role);
+  try{
+    expect((await routeAiAlias.POST(request("POST",payload,a,"ledger-error"))).status).toBe(503);
+  }finally{await owner.query("GRANT INSERT ON agentic_human_batch2_usage_ledger TO "+role)}
+  expect((await owner.query("SELECT count(*)::int n FROM agentic_human_ai_routing_traces_f10 WHERE tenant_id=$1",[a])).rows[0].n).toBe(1);
+  expect((await routeAi.DELETE(request("DELETE",{id:record.id,expectedVersion:2}))).status).toBe(200);
+  expect((await routeAi.POST(request("POST",payload,a,"route"))).status).toBe(409);
+  expect(await count()).toEqual({n:1,units:8});
+ }finally{provider.closeAllConnections();provider.close()}
+},15000);
