@@ -62,6 +62,18 @@ export class PgBatch5Repository {
     return FEATURE_TABLES[feature];
   }
 
+  async exportJobs(tenantId: string, actorId: string, id?: string, lockForUpdate = false) {
+    const result = await this.db.query<RawBatch5Row>(
+      `SELECT id, tenant_id, idempotency_key, status, payload_json, audit_checksum, version, created_at, updated_at
+         FROM agentic_human_document_export_jobs_f24
+        WHERE tenant_id = $1 AND payload_json->>'actorId' = $2 AND status IN ('rendered', 'archived')
+          AND ($3::uuid IS NULL OR id = $3)
+        ORDER BY created_at DESC, id LIMIT 50 ${lockForUpdate ? "FOR UPDATE" : "FOR SHARE"}`,
+      [tenantId, actorId, id ?? null]
+    );
+    return result.rows.map(mapRow);
+  }
+
   async listByTenant(feature: Batch5FeatureKey, tenantId: string): Promise<readonly Batch5Record[]> {
     const table = this.tableFor(feature);
     const res = await this.db.query<RawBatch5Row>(

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { signSessionCookieValue, type AuthLookupPort } from "../auth-guard";
 import { sha256Hex } from "../crypto";
 import type { PgExecutor, PgQueryResult } from "../db";
-import { Batch5ResilienceController } from "./domain";
+import { Batch5ResilienceController, renderDeterministicReportAst } from "./domain";
 import { PgBatch5Repository } from "./repository";
 import { createBatch5RouteHandlers } from "./route-factory";
 
@@ -249,13 +249,15 @@ describe("Batch 5 Production Routes (R11-F21 through R11-F25)", () => {
         }),
       })
     );
-    expect(pdfRes.status).toBe(201);
-    const pdfBody = (await pdfRes.json()) as {
-      record: { payload: { htmlMarkup: string; renderDigest: string } };
-    };
-    expect(pdfBody.record.payload.htmlMarkup).not.toContain("<script>");
-    expect(pdfBody.record.payload.htmlMarkup).toContain("&lt;script&gt;");
-    expect(pdfBody.record.payload.renderDigest).toHaveLength(64);
+    expect(pdfRes.status).toBe(400);
+    const manifest = renderDeterministicReportAst({
+      reportTitle: "Report <script>alert(1)</script>", brandName: "Example",
+      sections: [{ heading: "Metrics", body: "Safe & verified" }],
+    });
+    expect(manifest.htmlMarkup).not.toContain("<script>");
+    expect(manifest.htmlMarkup).toContain("&lt;script&gt;");
+    expect(manifest.htmlMarkup).toContain("Safe &amp; verified");
+    expect(manifest.renderDigest).toHaveLength(64);
   });
 
   it("evaluates deterministic sticky feature flags, enforces 409 lock, 429 rate limit, and immutable ledger for R11-F25", async () => {

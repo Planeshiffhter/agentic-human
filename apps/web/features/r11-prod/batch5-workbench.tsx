@@ -3,6 +3,7 @@
 import { UnavailableBatch, useInstalledTabs } from "./installed-tabs";
 
 import { EdgePanel } from "./edge-panel";
+import { PdfPanel } from "./pdf-panel";
 import { workspaceRequest } from "./workspace-request";
 
 import { useCallback, useEffect, useState } from "react";
@@ -132,6 +133,8 @@ function InstalledWorkbench({ tabs, initial }: {
       </nav>
       {currentTab.key === "f21" ? (
         <EdgePanel endpoint={currentTab.endpoint} />
+      ) : currentTab.key === "f24" ? (
+        <PdfPanel endpoint={currentTab.endpoint} />
       ) : (
         <RecordPanel key={currentTab.key} currentTab={currentTab} />
       )}
