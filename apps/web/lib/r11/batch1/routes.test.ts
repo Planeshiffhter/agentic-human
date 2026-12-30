@@ -245,7 +245,7 @@ describe("Batch 1 REST API Positive & Negative Coverage (R11-F01 to R11-F05)", (
     const createdRes = await handlers.POST(
       new Request("https://example.com/api/v2/r11/task-board", {
         method: "POST",
-        headers: { "x-api-key": "admin-key", "content-type": "application/json" },
+        headers: { "x-api-key": "admin-key", "content-type": "application/json", "idempotency-key": "swarm-task" },
         body: JSON.stringify({
           taskTitle: "Run swarm migration",
           agentPool: "rust-pool",
