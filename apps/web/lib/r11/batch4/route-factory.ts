@@ -1,3 +1,4 @@
+import { archiveHandlers } from "./archive-handlers";
 import { withR11Runtime } from "../runtime";
 import { randomUUID } from "node:crypto";
 import {
@@ -18,10 +19,8 @@ import {
   buildBatch4SseStream,
   buildFrozenSdkGrant,
   computeOnboardingProgress,
-  computeStoragePartitionPlan,
   evaluateBillingEntitlement,
   F16CreateSchema,
-  F17CreateSchema,
   F18CreateSchema,
   F19CreateSchema,
   F20CreateSchema,
@@ -85,38 +84,6 @@ function computeEnrichedPayload(
         keyPrefix: grant.keyPrefix,
         lookupHash: grant.lookupHash,
         schemaChecksum: grant.schemaChecksum,
-      },
-    };
-  }
-
-  if (feature === "f17") {
-    const parsed = F17CreateSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return {
-        ok: false,
-        statusCode: 400,
-        code: "VALIDATION_ERROR",
-        message: parsed.error.issues[0]?.message ?? "Invalid R11-F17 payload",
-      };
-    }
-    const plan = computeStoragePartitionPlan({
-      tenantId,
-      tableName: parsed.data.tableName,
-      bucketCount: parsed.data.bucketCount,
-      periodMonth: parsed.data.periodMonth,
-      backupObjectPrefix: parsed.data.backupObjectPrefix,
-    });
-    return {
-      ok: true,
-      status: parsed.data.status,
-      payload: {
-        tableName: parsed.data.tableName,
-        periodMonth: parsed.data.periodMonth,
-        retentionDays: parsed.data.retentionDays,
-        hashBucket: plan.hashBucket,
-        partitionName: plan.partitionName,
-        backupManifestUri: plan.backupManifestUri,
-        manifestChecksum: plan.manifestChecksum,
       },
     };
   }
@@ -212,6 +179,8 @@ function makeHandlers(feature: Batch4FeatureKey, depsOverride?: Batch4HandlerDep
     if (depsOverride) return depsOverride;
     return resolveDefaultDeps();
   }
+
+  if(feature==="f17")return archiveHandlers(getDeps);
 
   async function GET(request: Request): Promise<Response> {
     const startMs = performance.now();

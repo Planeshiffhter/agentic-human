@@ -62,6 +62,12 @@ export class PgBatch4Repository {
     return FEATURE_TABLES[feature];
   }
 
+  async lockArchive(tenantId:string,id:string):Promise<Batch4Record|null>{
+    const result=await this.db.query<RawBatch4Row>(
+      `SELECT * FROM ${this.tableFor("f17")} WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,[tenantId,id]);
+    return result.rows[0]?mapRow(result.rows[0]):null;
+  }
+
   async listByTenant(feature: Batch4FeatureKey, tenantId: string): Promise<readonly Batch4Record[]> {
     const table = this.tableFor(feature);
     const res = await this.db.query<RawBatch4Row>(

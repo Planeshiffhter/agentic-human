@@ -55,7 +55,7 @@ function createTestEnv() {
         seq += 1;
         const now = new Date().toISOString();
         const created = {
-          id: `b4-rec-${seq}`,
+          id: table.endsWith("_f17") ? crypto.randomUUID() : `b4-rec-${seq}`,
           tenant_id: String(params[0]),
           idempotency_key: String(params[1]),
           status: String(params[2]),
@@ -191,6 +191,7 @@ describe("Batch 4 Production Routes (R11-F16 through R11-F20)", () => {
       new Request("https://app.example.com/api/v2/r11/storage-partitions", {
         method: "POST",
         headers: {
+          "idempotency-key":"snapshot-one",
           Authorization: `Bearer ${ADMIN_API_KEY}`,
           "Content-Type": "application/json",
         },
@@ -204,11 +205,41 @@ describe("Batch 4 Production Routes (R11-F16 through R11-F20)", () => {
     );
     expect(partRes.status).toBe(201);
     const partBody = (await partRes.json()) as {
-      record: { payload: { partitionName: string; backupManifestUri: string } };
+      record: { payload: { partitionName: string; physicalPartition: string } };
     };
     expect(partBody.record.payload.partitionName).toMatch(/^execution_logs_p\d{3}_2026_12$/);
-    expect(partBody.record.payload.backupManifestUri).toContain("manifest.json");
+    expect(partBody.record.payload.physicalPartition).toMatch(/^activity_p\d{3}_2026_12$/);
   });
+
+  it("requires admin plans, validates the target and restricts cancellation to the locked version",async()=>{
+ const env=createTestEnv();const h=createBatch4RouteHandlers("f17",env);
+ const url="https://app.test/api/v2/r11/storage-partitions";
+ const call=(body:unknown,method:"POST"|"PATCH"|"DELETE"="POST",apiKey=ADMIN_API_KEY,key="daily")=>h[method](new Request(url,{method,headers:{Authorization:"Bearer "+apiKey,"idempotency-key":key},body:JSON.stringify(body)}));
+ const input={periodMonth:"2026-12"};
+ expect((await call(input,"POST",VIEWER_API_KEY)).status).toBe(403);
+ for(const extra of [{tableName:"user"},{retentionDays:1},{periodMonth:"2026-13"},{backupObjectPrefix:"s3://other"},{status:"backed_up"},{bucketCount:2}]){
+  expect((await call({...input,...extra})).status).toBe(400);
+ }
+ const created=await call(input);
+ expect(created.status).toBe(201);
+ const {record,cloudEvent}=await created.json();
+ expect(record.status).toBe("planned");
+ expect(record.payload.source).toBe("activity_log");
+ expect(record.payload.checksum).toBeUndefined();
+ expect(cloudEvent.type).toBe("com.kestrel.r11.postgres_object_store_partitioning_backup.v1");
+ expect((await call(input)).status).toBe(200);
+ expect((await call({...input,retentionDays:14})).status).toBe(409);
+ const cancel={schemaVersion:1,id:record.id,action:"cancel",expectedVersion:1};
+ expect((await call({...cancel,action:"backed_up"},"PATCH")).status).toBe(400);
+ expect((await call({...cancel,id:"ec085588-bd14-4857-a2f0-3d12a475a01f"},"PATCH")).status).toBe(404);
+ expect((await call({...cancel,expectedVersion:2},"DELETE")).status).toBe(409);
+ expect((await call(cancel,"PATCH")).status).toBe(200);
+ expect((await call(cancel,"DELETE")).status).toBe(409);
+ const get=(accept:string)=>h.GET(new Request(url,{headers:{Authorization:"Bearer "+ADMIN_API_KEY,accept}}));
+ expect((await (await get("application/json")).json()).records[0].status).toBe("cancelled");
+ expect(await (await get("text/event-stream")).text()).not.toContain("requestedBy");
+ expect(env.ledger).toHaveLength(1);
+});
 
   it("seals E2EE vault payloads with AES-256-GCM without storing plaintext for R11-F18", async () => {
     const env = createTestEnv();
