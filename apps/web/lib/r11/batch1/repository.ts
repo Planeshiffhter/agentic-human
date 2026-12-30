@@ -216,6 +216,24 @@ export class PgBatch1Repository {
     return res.rows.map(mapRow);
   }
 
+  async availableTasks(tenantId: string, pool: string): Promise<readonly Batch1Record[]> {
+    // Filter before limiting so a busy pool cannot hide another pool's work.
+    const rows = await this.db.query<RawRow>(
+      `SELECT * FROM agentic_human_core_f02_state_f02
+       WHERE tenant_id = $1 AND deleted_at IS NULL AND payload_json->>'agentPool' = $2
+         AND (status = 'queued' OR (status = 'active'
+           AND (payload_json->'lease'->>'expiresAt')::bigint <= extract(epoch from clock_timestamp()) * 1000))
+       ORDER BY CASE payload_json->>'priority' WHEN 'critical' THEN 0 WHEN 'high' THEN 1
+         WHEN 'normal' THEN 2 ELSE 3 END, created_at, id LIMIT 50`,
+      [tenantId, pool]
+    );
+    return rows.rows.map(mapRow);
+  }
+
+  async notifyBoard(tenantId: string) {
+    await this.db.query("SELECT pg_notify('r11_rooms', $1)", ["f02/" + tenantId]);
+  }
+
   async getById(
     feature: Batch1FeatureKey,
     tenantId: string,

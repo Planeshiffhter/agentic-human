@@ -956,6 +956,190 @@ it("reads a real workspace through every batch and rejects a foreign workspace",
   }
 });
 
+it("fences a lost lease, assigns once and bills one enqueue through both routes", async () => {
+  const main = await import("../app/api/v2/r11/task-board/route");
+  const alias = await import("../app/api/v2/agentic_human/multi-agent-daemon-task-board/route");
+  const {canonicalChecksum} = await import("../lib/r11/crypto");
+  const job = {...task, maxConcurrency:1, agentPool:"recovery"};
+  const queue = (pool:string) => new Request("https://app.example.test/?pool=" + pool,
+    {headers:{"x-api-key":token, "x-workspace-id":a}});
+  const stream = queue("recovery");
+  stream.headers.set("accept", "text/event-stream");
+  const events = await main.GET(stream);
+  expect(events.status).toBe(200);
+  const feed = events.body!.getReader();
+  expect(new TextDecoder().decode((await feed.read()).value)).toContain('"items":[]');
+  const post = await main.POST(request("POST", job, a, "lease-job"));
+  expect(post.status).toBe(201);
+  expect(new TextDecoder().decode((await feed.read()).value)).toContain("event: refresh");
+  expect((await feed.read()).done).toBe(true);
+  expect((await (await alias.GET(queue("recovery"))).json()).items).toHaveLength(1);
+  expect((await (await main.GET(queue("other"))).json()).items).toHaveLength(0);
+  const {item:{id}} = await post.json();
+  expect((await alias.POST(request("POST", {...job, estimatedUnits:52}, a, "lease-job"))).status).toBe(409);
+  const claim = {id,schemaVersion:1,expectedVersion:1,action:"claim",workerId:"alpha"};
+  const patch = (op:unknown, key:string, workspace=a) => request("PATCH",op,workspace,key);
+  expect((await main.PATCH(patch(claim,"foreign",b))).status).toBe(404);
+  const result = await alias.PATCH(patch(claim,"take"));
+  expect(result.status).toBe(200);
+  const {leaseToken,item} = await result.json();
+  expect(item.status).toBe("active");
+  expect((await (await alias.GET(queue("recovery"))).json()).items).toHaveLength(0);
+  expect((await (await main.PATCH(patch(claim,"take"))).json()).leaseToken).toEqual(leaseToken);
+  expect(await (await main.GET(request("GET"))).text()).not.toContain(leaseToken);
+  const second = (await (await main.POST(request("POST",job,a,"another-task"))).json()).item;
+  expect((await alias.PATCH(patch({...claim,id:second.id},"over"))).status).toBe(429);
+  expect((await main.DELETE(request("DELETE",{id}))).status).toBe(409);
+  const renew = {...claim,expectedVersion:2,action:"renew",leaseToken};
+  expect((await alias.PATCH(patch({...renew,workerId:"other"},"fake"))).status).toBe(403);
+  const extended = await main.PATCH(patch(renew,"extend"));
+  expect(extended.status).toBe(200);
+  const {item:active} = await extended.json();
+  expect(active.version).toBe(3);
+  // Advance this fixture to a missed heartbeat. The server still uses its database clock.
+  const payloadJson = {...active.payloadJson, lease:{...active.payloadJson.lease, expiresAt:1}};
+  const sum = canonicalChecksum({featureId:"R11-F02",tenantId:a,recordId:id,
+    status:"active",prevChecksum:null,payloadJson,version:3});
+  await owner.query("UPDATE " + feature + " SET payload_json=$1, audit_checksum=$2 WHERE id=$3",[payloadJson,sum,id]);
+  const late = {...renew,expectedVersion:3,action:"complete"};
+  expect((await main.PATCH(patch(late,"late"))).status).toBe(409);
+  const recovery = {...claim,expectedVersion:3};
+  const pair = await Promise.all([main.PATCH(patch({...recovery, workerId:"beta"},"b1")),
+    alias.PATCH(patch({...recovery,workerId:"gamma"},"g1"))]);
+  expect(pair.map(x=>x.status).sort()).toEqual([200,409]);
+  const winner = await pair.find(r=>r.ok)!.json();
+  const finish = {...late,expectedVersion:4,workerId:winner.item.payloadJson.lease.workerId};
+  expect((await main.PATCH(patch(finish,"old-token"))).status).toBe(403);
+  const done = await alias.PATCH(patch({...finish,leaseToken:winner.leaseToken},"done"));
+  expect((await done.json()).item.status).toBe("completed");
+  expect((await owner.query("SELECT units_consumed FROM " + ledger + " WHERE resource_id=$1",[id])).rows)
+    .toEqual([{units_consumed:7}]);
+});
+it("recovers one real worker killed after claim without charging twice",async()=>{
+ const {spawn}=await import("node:child_process");
+ const {once}=await import("node:events");
+ const {setTimeout:after}=await import("node:timers/promises");
+ const main=await import("../app/api/v2/r11/task-board/route");
+ const {runBoardTask}=await import("../lib/r11/batch1/task-worker.mjs");
+ const enqueue=await main.POST(request("POST",{...task,agentPool:"crash",maxConcurrency:1},a,"kill-one"));
+ expect(enqueue.status).toBe(201);
+ const {item:{id}}=await enqueue.json();
+ // IPC is just the transport. All reads and mutations go through the real
+ // authenticated HTTP handlers, Redis and the application's restricted DB role.
+ const transport=async(url:URL, init:RequestInit)=>{
+  const req=new Request(url,init);
+  return req.method==="GET"?main.GET(req):main.PATCH(req);
+ };
+ const config={origin:"https://app.example.test",workspace:a,apiKey:token,pool:"crash"};
+ const script=`
+  import {runBoardTask} from "./lib/r11/batch1/task-worker.mjs";
+  process.once("message",async config=>{
+   const fetcher=(url,init)=>new Promise(resolve=>{
+    process.once("message",m=>resolve(Response.json(m.body,{status:m.status})));
+    process.send({url:url.href,init:{...init,signal:undefined}});
+   });
+   await runBoardTask({...config,workerId:"first",fetcher,handle:async({id})=>{
+    process.send({claimed:id});
+    return new Promise(()=>{});
+   }});
+  });`;
+ const child=spawn(process.execPath,["--input-type=module","-e",script],{env:{NODE_ENV:"test"},stdio:["ignore","ignore","inherit","ipc"]});
+ try{
+  const assigned=new Promise<void>((resolve,reject)=>{
+   child.once("error",reject);
+   child.once("exit",()=>reject(Error("Worker exited before acquiring a lease")));
+   child.on("message",async(m:{claimed?:string;url:string;init:RequestInit})=>{
+    try{
+     if(m.claimed){expect(m.claimed).toBe(id);resolve();return;}
+     const response=await transport(new URL(m.url),m.init);
+     child.send({status:response.status,body:await response.json()});
+    }catch(e){reject(e)}
+   });
+  });
+  child.send(config);
+  await assigned;
+  const exit=once(child,"exit");
+  child.kill("SIGKILL");
+  await exit;
+  const handle=vi.fn();
+  const run=(workerId:string)=>runBoardTask({...config,workerId,handle,fetcher:transport});
+  expect(await run("early")).toBe("empty");
+  // Use the actual database lease deadline, with no clock or row mutation.
+  const {rows}=await owner.query("SELECT (payload_json->'lease'->>'expiresAt')::bigint-floor(extract(epoch from clock_timestamp())*1000) AS remaining FROM "+feature+" WHERE id=$1",[id]);
+  await after(Number(rows[0].remaining)+50);
+  const outcomes=await Promise.all([run("second"),run("third")]);
+  expect(outcomes.filter(x=>x==="completed")).toHaveLength(1);
+  expect(handle).toHaveBeenCalledTimes(1);
+  expect(handle).toHaveBeenCalledWith(expect.objectContaining({id,fence:3}));
+  expect((await owner.query("SELECT status,version FROM "+feature+" WHERE id=$1",[id])).rows).toEqual([{status:"completed",version:4}]);
+  expect((await owner.query("SELECT units_consumed FROM "+ledger+" WHERE resource_id=$1",[id])).rows).toEqual([{units_consumed:7}]);
+ }finally{
+  if(!child.killed)child.kill("SIGKILL");
+ }
+},60000);
+async function measureBoardBurst(tenant: ReturnType<typeof randomUUID>) {
+  const main=await import("../app/api/v2/r11/task-board/route");
+  const alias=await import("../app/api/v2/agentic_human/multi-agent-daemon-task-board/route");
+  const workers=4;
+  const attempts=Array.from({length:workers*5},(_,i)=>i);
+  const started=performance.now();
+  const enqueue=await Promise.all(attempts.map(async i=>{
+    const slot=i%workers;
+    const body={...task,taskTitle:"slot-"+slot,agentPool:"burst",maxConcurrency:workers};
+    const response=await (i%2?main:alias).POST(request("POST",body,tenant,"burst-"+slot));
+    expect([200,201]).toContain(response.status);
+    return (await response.json()).item;
+  }));
+  const ids=enqueue.slice(0,workers).map(x=>x.id);
+  expect(new Set(ids).size).toBe(workers);
+  for(const i of attempts){
+    expect(enqueue[i].id).toBe(ids[i%workers]);
+    expect(enqueue[i].auditChecksum).toBe(enqueue[i%workers].auditChecksum);
+  }
+  const results=await Promise.all(attempts.map(async i=>{
+    const body={id:ids[i%workers],schemaVersion:1,workerId:"worker-"+i,action:"claim",expectedVersion:1};
+    const r=await (i%2?alias:main).PATCH(request("PATCH",body,tenant,"attempt-"+i));
+    if(r.status===409)return null;
+    expect(r.status).toBe(200);
+    return {...body,action:"complete",expectedVersion:2,leaseToken:(await r.json()).leaseToken};
+  }));
+  const won=results.filter(r=>r!==null);
+  expect(won).toHaveLength(workers);
+  expect(new Set(won.map(x=>x.id))).toEqual(new Set(ids));
+  const finished=await Promise.all(won.map(op=>main.PATCH(request("PATCH",op,tenant,"finish-"+op.workerId))));
+  expect(finished.map(x=>x.status)).toEqual([200,200,200,200]);
+  const duration=performance.now()-started;
+  const bills=await owner.query("SELECT resource_id, units_consumed FROM "+ledger+" WHERE tenant_id=$1 AND resource_id=ANY($2::text[])",[tenant,ids]);
+  expect(bills.rows).toHaveLength(4);
+  expect(new Set(bills.rows.map(x=>x.resource_id))).toEqual(new Set(ids));
+  expect(bills.rows.every(x=>x.units_consumed===7)).toBe(true);
+  return duration;
+}
+
+it("keeps five contenders per slot deterministic across independent workspaces", async () => {
+  // Each run uses the same operation keys. Leases, responses and the one
+  // charge per slot must stay isolated even when pools share a name.
+  const timings: number[] = [];
+  const batches = 25;
+  let peak = process.memoryUsage.rss();
+  for (let i = 0; i < batches; i++) {
+    const tenant = randomUUID();
+    await owner.query("INSERT INTO workspace (id, name, slug) VALUES ($1, 'Burst', $2)", [tenant, tenant]);
+    try {
+      await owner.query("INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'owner')", [tenant, user]);
+      timings.push(await measureBoardBurst(tenant));
+      peak = Math.max(peak, process.memoryUsage.rss());
+    } finally {
+      await owner.query("DELETE FROM " + ledger + " WHERE tenant_id=$1", [tenant]);
+      await owner.query("DELETE FROM " + feature + " WHERE tenant_id=$1", [tenant]);
+      await owner.query("DELETE FROM member WHERE workspace_id=$1", [tenant]);
+      await owner.query("DELETE FROM workspace WHERE id=$1", [tenant]);
+    }
+  }
+  timings.sort((x, y) => x - y);
+  console.info("F02 burst", { batches, p95: timings[Math.ceil(0.95 * batches) - 1], peak });
+}, 60000);
+
 it("serializes replay appends across both route names and rejects forged, stale or rewritten events", async () => {
   const body = { runId: "test-run", schemaVersion: 1, stepSummary: "Inspect receipt", expectedVersion: 0 };
   const note = (payload: unknown, key: string) => request("POST", payload, a, key);

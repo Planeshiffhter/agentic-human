@@ -208,7 +208,7 @@ function makeHandlers(feature: Batch1FeatureKey, depsOverride?: Batch1HandlerDep
     }
 
     const suppliedKey = request.headers.get("idempotency-key")?.trim();
-    if (feature === "f04" && !suppliedKey) {
+    if ((feature === "f04" || feature === "f02") && !suppliedKey) {
       return createNoStoreJsonResponse({ error: { code: "MISSING_IDEMPOTENCY_KEY" } }, 400);
     }
     if (feature === "f01" && suppliedKey?.startsWith("checkpoint/")) {
@@ -221,6 +221,10 @@ function makeHandlers(feature: Batch1FeatureKey, depsOverride?: Batch1HandlerDep
       idempotencyKey
     );
     if (existing) {
+      if (feature === "f02" && (existing.payloadJson.createdBy !== actorId ||
+          existing.payloadJson.requestDigest !== canonicalChecksum(parsed.data))) {
+        return createNoStoreJsonResponse({ error: { code: "IDEMPOTENCY_CONFLICT" } }, 409);
+      }
       if (feature === "f04" && existing.payloadJson.requestDigest !== canonicalChecksum(parsed.data)) {
         return createNoStoreJsonResponse({ error: { code: "IDEMPOTENCY_CONFLICT" } }, 409);
       }
@@ -256,6 +260,7 @@ function makeHandlers(feature: Batch1FeatureKey, depsOverride?: Batch1HandlerDep
       }
       payloadJson = { ...payloadJson, topologicalOrder: dag.topologicalOrder };
     } else if (feature === "f02") {
+      payloadJson.requestDigest = canonicalChecksum(parsed.data);
       status = "queued";
     } else if (feature === "f03") {
       const f03Data = parsed.data as ReturnType<typeof F03CreateSchema.parse>;
@@ -322,6 +327,7 @@ function makeHandlers(feature: Batch1FeatureKey, depsOverride?: Batch1HandlerDep
         created.id,
         f02Data.estimatedUnits
       );
+      await deps.repo.notifyBoard(tenantId);
     }
 
     return createNoStoreJsonResponse(

@@ -1,0 +1,10 @@
+syntax = "proto3";
+package multica.agent.task.v1;
+
+import "google/protobuf/wrappers.proto";
+
+// Each message carries a single UTF-8 JSON v1 task-board frame.
+// See docs/engineering/r11-daemon-exchange.md for the wire contract.
+service TaskBoard {
+  rpc Exchange(stream google.protobuf.BytesValue) returns (stream google.protobuf.BytesValue);
+}

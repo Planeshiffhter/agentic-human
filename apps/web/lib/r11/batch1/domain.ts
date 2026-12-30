@@ -71,7 +71,8 @@ export const F01CreateSchema = z.object({
   edges: z.array(DagEdgeSchema).max(500).default([]),
 });
 
-export const F02CreateSchema = z.object({
+export const F02CreateSchema = z.strictObject({
+  schemaVersion: z.literal(1).default(1),
   taskTitle: z.string().min(1).max(200),
   agentPool: z.string().min(1).max(100),
   priority: z.enum(["low", "normal", "high", "critical"]).default("normal"),
