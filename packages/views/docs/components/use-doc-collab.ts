@@ -3,6 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import * as Y from "yjs";
 import { useAuthStore } from "@multica/core/auth";
 import { configStore } from "@multica/core/config";
+import { getCurrentWsId } from "@multica/core/platform";
+import { publishPresence } from "./doc-presence";
 import { useWS } from "@multica/core/realtime";
 import type { EditorCollaboration } from "../../editor/extensions";
 import { COLLAB_FIELD, createDocumentCodec } from "../../editor/schema/codec";
@@ -185,6 +187,14 @@ export function useDocCollab(
   }, [enabled, mode, document, docId, collabUrl, userId, generation, kind]);
 
   const state = useSyncExternalStore(session?.subscribe ?? noSubscribe, session?.getState ?? idleState);
+
+  useEffect(() => {
+    if (!enabled || kind !== "doc" || !session || !state.synced || !state.connected || state.reset ||
+        session.document !== "doc:" + docId || globalThis.document?.documentElement.dataset.r11Presence !== "enabled") return;
+    const workspace = getCurrentWsId();
+    if (!workspace) return;
+    return publishPresence(session, session.ydoc.getXmlFragment(COLLAB_FIELD), docId, workspace);
+  }, [enabled, kind, session, state.synced, state.connected, state.reset, docId]);
 
   useEffect(() => {
     if (state.reset) setGeneration((g) => g + 1);

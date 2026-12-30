@@ -158,6 +158,7 @@ export default async function RootLayout({
   return (
     <html
       lang={HTML_LANG[locale]}
+      data-r11-presence={process.env.R11_INSTALLED_IDS?.split(",").includes("R11-F03") ? "enabled" : undefined}
       suppressHydrationWarning
       className={cn("antialiased font-sans h-full", inter.variable, geistMono.variable, jetbrainsMono.variable, sourceSerif.variable)}
     >

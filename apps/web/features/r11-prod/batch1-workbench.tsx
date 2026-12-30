@@ -4,6 +4,7 @@ import { UnavailableBatch, useInstalledTabs } from "./installed-tabs";
 
 import { Checkpoints } from "./checkpoints";
 import { TaskBoard } from "./task-board";
+import { PresenceRoom } from "./presence-room";
 import { ExecutionReplay } from "./execution-replay";
 import { workspaceRequest } from "./workspace-request";
 
@@ -124,7 +125,7 @@ function InstalledWorkbench({ tabs, initial }: {
   }, [currentTab.endpoint]);
 
   useEffect(() => {
-    if (activeTab !== "f04" && activeTab !== "f02") void fetchItems();
+    if (activeTab !== "f04" && activeTab !== "f02" && activeTab !== "f03") void fetchItems();
   }, [activeTab, fetchItems]);
 
   async function handleCreate(event: FormEvent<HTMLFormElement>) {
@@ -219,7 +220,7 @@ function InstalledWorkbench({ tabs, initial }: {
             Batch 1 (R11-F01 to R11-F05) — Authenticated PostgreSQL-backed control plane
           </p>
         </div>
-        {activeTab !== "f04" && activeTab !== "f02" && <span
+        {activeTab !== "f04" && activeTab !== "f02" && activeTab !== "f03" && <span
           role="status"
           className={`rounded-md px-3 py-1 text-xs font-medium ${
             degradedMode
@@ -250,7 +251,7 @@ function InstalledWorkbench({ tabs, initial }: {
       </nav>
 
       {activeTab === "f01" && <Checkpoints endpoint={currentTab.endpoint} />}
-      {activeTab === "f02" ? <TaskBoard endpoint={currentTab.endpoint} /> : activeTab === "f04" ? <ExecutionReplay endpoint={currentTab.endpoint} /> : <>
+      {activeTab === "f02" ? <TaskBoard endpoint={currentTab.endpoint} /> : activeTab === "f03" ? <PresenceRoom endpoint={currentTab.endpoint} /> : activeTab === "f04" ? <ExecutionReplay endpoint={currentTab.endpoint} /> : <>
       <form onSubmit={handleCreate} className="flex flex-wrap gap-2">
         <label htmlFor="r11-create-input" className="sr-only">
           New {currentTab.code} entry label

@@ -350,7 +350,9 @@ export async function enforceR11AuthGuard(
   }
 
   if (scope) {
-    const key = "r11:{" + principal.tenantId + ":" + scope.feature + "}";
+    // One editor's activity must not consume every other editor's heartbeats.
+    const featureKey = scope.feature === "f03" ? "f03:" + sha256Hex(principal.actorId) : scope.feature;
+    const key = "r11:{" + principal.tenantId + ":" + featureKey + "}";
     const status = await admitRequest(key);
     if (status !== 200) {
       const code = status === 429 ? "RATE_LIMITED" : "CIRCUIT_OPEN";
