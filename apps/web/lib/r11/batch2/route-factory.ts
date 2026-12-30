@@ -1,4 +1,6 @@
 import { pairSession } from "./pair-session";
+import { routerHandlers } from "./router-handlers";
+import type { routerConfig } from "./router-client";
 import { withR11Runtime } from "../runtime";
 import { randomUUID } from "node:crypto";
 import {
@@ -24,16 +26,14 @@ import {
   F07CreateSchema,
   F08CreateSchema,
   F09CreateSchema,
-  F10CreateSchema,
-  scanAndRedactDlp,
   sealVoiceSessionToken,
-  selectParetoRoute,
   signRebacOutboxReplay,
   validateIsolateCapabilities,
 } from "./domain";
 import { PgBatch2Repository, type Batch2FeatureKey } from "./repository";
 
 export interface Batch2HandlerDeps {
+  readonly router?: ReturnType<typeof routerConfig>;
   readonly repo: PgBatch2Repository;
   readonly authLookup: AuthLookupPort;
   readonly signingSecret: string;
@@ -195,40 +195,7 @@ function computeEnrichedPayload(
     };
   }
 
-  const parsed = F10CreateSchema.safeParse(rawBody);
-  if (!parsed.success) {
-    return {
-      ok: false,
-      statusCode: 400,
-      code: "VALIDATION_ERROR",
-      message: parsed.error.issues[0]?.message ?? "Invalid R11-F10 payload",
-    };
-  }
-  const dlp = scanAndRedactDlp(parsed.data.promptText);
-  if (parsed.data.dlpMode === "block" && dlp.findings.length > 0) {
-    return {
-      ok: false,
-      statusCode: 400,
-      code: "DLP_POLICY_BLOCKED",
-      message: `Sensitive content detected (${dlp.findings.map((f) => f.category).join(", ")})`,
-    };
-  }
-  const route = selectParetoRoute(parsed.data.candidates, parsed.data.weights);
-  return {
-    ok: true,
-    status: parsed.data.status,
-    payload: {
-      redactedPrompt: dlp.redactedText,
-      dlpFindingsCount: dlp.findings.length,
-      dlpFindings: dlp.findings,
-      selectedModelId: route.selected.modelId,
-      selectedCostPer1kUsd: route.selected.costPer1kTokensUsd,
-      selectedExpectedLatencyMs: route.selected.expectedLatencyMs,
-      selectedQualityScore: route.selected.qualityScore,
-      paretoFrontier: route.paretoFrontier,
-      utilityScore: route.utilityScore,
-    },
-  };
+  throw new Error("R38 requests require the dedicated handler");
 }
 
 export function createBatch2RouteHandlers(
@@ -253,6 +220,8 @@ function makeHandlers(feature: Batch2FeatureKey, depsOverride?: Batch2HandlerDep
     if (depsOverride) return depsOverride;
     return resolveDefaultDeps();
   }
+
+  if (feature === "f10") return routerHandlers(getDeps);
 
   async function GET(request: Request): Promise<Response> {
     const startMs = performance.now();

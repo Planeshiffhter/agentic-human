@@ -1,5 +1,6 @@
 "use client";
 
+import { RouterPanel } from "./router-panel";
 import { UnavailableBatch, useInstalledTabs } from "./installed-tabs";
 
 import { PairRoom } from "./pair-room";
@@ -104,17 +105,8 @@ const TAB_CONFIG: readonly {
     featureId: "R11-F10",
     label: "R38 AI Router & DLP",
     endpoint: "/api/v2/r11/ai-router-dlp",
-    sampleLabel: "Summarize architecture for team@example.com",
-    buildSampleBody: (label) => ({
-      promptText: label,
-      dlpMode: "redact",
-      candidates: [
-        { modelId: "fast-mini", costPer1kTokensUsd: 0.0005, expectedLatencyMs: 120, qualityScore: 0.78 },
-        { modelId: "balanced-pro", costPer1kTokensUsd: 0.003, expectedLatencyMs: 260, qualityScore: 0.94 },
-      ],
-      weights: { cost: 0.3, latency: 0.3, quality: 0.4 },
-      status: "routed",
-    }),
+    sampleLabel: "Enter an approved prompt",
+    buildSampleBody: (label) => ({ schemaVersion: 1, promptText: label, dlpMode: "block" }),
   },
 ];
 
@@ -141,6 +133,7 @@ function InstalledWorkbench({ tabs, initial }: {
   const currentTab = tabs.find((t) => t.key === activeTab) ?? initial;
 
   const loadRecords = useCallback(async () => {
+    if (currentTab.key === "f10") return;
     setLoading(true);
     setError(null);
     try {
@@ -164,7 +157,7 @@ function InstalledWorkbench({ tabs, initial }: {
     } finally {
       setLoading(false);
     }
-  }, [currentTab.endpoint]);
+  }, [currentTab.endpoint, currentTab.key]);
 
   useEffect(() => {
     if (activeTab !== "f07") void loadRecords();
@@ -271,7 +264,7 @@ function InstalledWorkbench({ tabs, initial }: {
             Live tenant-isolated CRUD controls for R11-F06 through R11-F10.
           </p>
         </div>
-        {activeTab !== "f07" && <div className="flex items-center gap-2 text-xs">
+        {activeTab !== "f07" && currentTab.key !== "f10" && <div className="flex items-center gap-2 text-xs">
           <span
             data-testid="health-badge"
             className={
@@ -311,7 +304,7 @@ function InstalledWorkbench({ tabs, initial }: {
         ))}
       </nav>
 
-      {activeTab === "f07" ? <PairRoom endpoint={currentTab.endpoint} /> : <>
+      {activeTab === "f07" ? <PairRoom endpoint={currentTab.endpoint} /> : currentTab.key === "f10" ? <RouterPanel endpoint={currentTab.endpoint} /> : <>
       <div className="flex flex-wrap items-center gap-2 rounded-lg border p-3">
         <label htmlFor="batch2-label-input" className="sr-only">
           Record label or prompt

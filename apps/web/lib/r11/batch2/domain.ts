@@ -123,16 +123,16 @@ export const ModelCandidateSchema = z.object({
 export const F10CreateSchema = z.object({
   promptText: z.string().min(1).max(8000),
   dlpMode: z.enum(["redact", "block"]).default("redact"),
-  candidates: z.array(ModelCandidateSchema).min(1).max(12),
+  schemaVersion: z.literal(1),
   weights: z
     .object({
       cost: z.number().min(0).max(1).default(0.3),
       latency: z.number().min(0).max(1).default(0.3),
       quality: z.number().min(0).max(1).default(0.4),
     })
+    .strict().refine((value) => value.cost + value.latency + value.quality > 0)
     .default({ cost: 0.3, latency: 0.3, quality: 0.4 }),
-  status: z.enum(["active", "routed", "blocked"]).default("routed"),
-});
+}).strict();
 
 export const Batch2PatchSchema = z.object({
   id: z.string().min(1).max(128),
@@ -296,10 +296,10 @@ export interface DlpFinding {
 }
 
 const DLP_RULES: readonly { readonly category: DlpFinding["category"]; readonly regex: RegExp }[] = [
-  { category: "api_key", regex: /\b(?:sk-[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16})\b/g },
-  { category: "bearer_token", regex: /\bBearer\s+[A-Za-z0-9._-]{16,}\b/gi },
+  { category: "api_key", regex: /\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{18,}|AKIA[0-9A-Z]{16})(?![A-Za-z0-9_])/g },
+  { category: "bearer_token", regex: /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi },
   { category: "ssn", regex: /\b\d{3}-\d{2}-\d{4}\b/g },
-  { category: "credit_card", regex: /\b(?:\d{4}[-\s]?){3}\d{4}\b/g },
+  { category: "credit_card", regex: /\b(?:\d[- ]?){12,18}\d\b/g },
   { category: "email", regex: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g },
 ];
 

@@ -366,7 +366,13 @@ describe("Batch 2 Production Routes (R11-F06 through R11-F10)", () => {
 
   it("redacts/blocks DLP secrets, picks Pareto AI model, enforces 409 lock, 429 rate limit, and immutable ledger on DELETE for R11-F10", async () => {
     const env = createTestEnv();
-    const handlers = createBatch2RouteHandlers("f10", env);
+    const handlers = createBatch2RouteHandlers("f10", {...env,router:{
+      origin:"https://router.example.test",token:"local-token",models:[
+        { modelId:"dominated-slow",costPer1kTokensUsd:0.02,expectedLatencyMs:900,qualityScore:0.7 },
+        { modelId:"pareto-best",costPer1kTokensUsd:0.002,expectedLatencyMs:150,qualityScore:0.95 },
+      ],
+      fetcher:async()=>Response.json({model:"pareto-best",choices:[{message:{content:"Done"},finish_reason:"stop"}],usage:{prompt_tokens:7,completion_tokens:2,total_tokens:9}})
+    }});
 
     const blocked = await handlers.POST(
       new Request("https://app.example.com/api/v2/r11/ai-router-dlp", {
@@ -374,13 +380,12 @@ describe("Batch 2 Production Routes (R11-F06 through R11-F10)", () => {
         headers: {
           Authorization: `Bearer ${ADMIN_API_KEY}`,
           "Content-Type": "application/json",
+          "Idempotency-Key":"r38-key",
         },
         body: JSON.stringify({
           promptText: "Use key sk-abcdefghijklmnop123456 to deploy",
           dlpMode: "block",
-          candidates: [
-            { modelId: "m1", costPer1kTokensUsd: 0.001, expectedLatencyMs: 100, qualityScore: 0.8 },
-          ],
+          schemaVersion: 1,
         }),
       })
     );
@@ -392,14 +397,12 @@ describe("Batch 2 Production Routes (R11-F06 through R11-F10)", () => {
         headers: {
           Authorization: `Bearer ${ADMIN_API_KEY}`,
           "Content-Type": "application/json",
+          "Idempotency-Key":"r38-key",
         },
         body: JSON.stringify({
           promptText: "Email report to alice@example.com with SSN 123-45-6789",
           dlpMode: "redact",
-          candidates: [
-            { modelId: "dominated-slow", costPer1kTokensUsd: 0.02, expectedLatencyMs: 900, qualityScore: 0.7 },
-            { modelId: "pareto-best", costPer1kTokensUsd: 0.002, expectedLatencyMs: 150, qualityScore: 0.95 },
-          ],
+          schemaVersion: 1,
         }),
       })
     );
@@ -422,6 +425,7 @@ describe("Batch 2 Production Routes (R11-F06 through R11-F10)", () => {
         headers: {
           Authorization: `Bearer ${ADMIN_API_KEY}`,
           "Content-Type": "application/json",
+          "Idempotency-Key":"r38-key",
         },
         body: JSON.stringify({
           id: routedBody.record.id,
@@ -438,8 +442,9 @@ describe("Batch 2 Production Routes (R11-F06 through R11-F10)", () => {
         headers: {
           Authorization: `Bearer ${ADMIN_API_KEY}`,
           "Content-Type": "application/json",
+          "Idempotency-Key":"r38-key",
         },
-        body: JSON.stringify({ id: routedBody.record.id }),
+        body: JSON.stringify({ id: routedBody.record.id, expectedVersion: 1 }),
       })
     );
     expect(deleted.status).toBe(200);
