@@ -98,20 +98,10 @@ export const F08CreateSchema = z.object({
   status: z.enum(["active", "isolated", "suspended"]).default("isolated"),
 });
 
-export const RebacTupleSchema = z.object({
-  subject: z.string().min(1).max(128),
-  relation: z.string().min(1).max(64),
-  object: z.string().min(1).max(128),
-});
-
-export const F09CreateSchema = z.object({
-  subject: z.string().min(1).max(128),
-  relation: z.string().min(1).max(64),
-  object: z.string().min(1).max(128),
-  tuples: z.array(RebacTupleSchema).min(1).max(100),
-  outboxEventId: z.string().min(1).max(128).optional(),
-  status: z.enum(["active", "verified", "blocked"]).default("active"),
-});
+export const RebacResourceSchema=z.string().regex(/^(?:workspace:self|(?:doc|repo|project|task):[a-zA-Z0-9_-]{1,96})$/);
+export const F09CreateSchema=z.object({
+ schemaVersion:z.literal(1),object:RebacResourceSchema,relation:z.literal("edit")
+}).strict();
 
 export const ModelCandidateSchema = z.object({
   modelId: z.string().min(1).max(120),
@@ -234,48 +224,6 @@ export function validateIsolateCapabilities(capabilities: readonly string[]): {
     ok: rejected.length === 0,
     rejected,
   };
-}
-
-/**
- * R11-F09: Cycle-safe Zanzibar/Authzed ReBAC tuple evaluator + HMAC outbox proof.
- */
-export interface RebacTuple {
-  readonly subject: string;
-  readonly relation: string;
-  readonly object: string;
-}
-
-export function evaluateRebacAuthorization(
-  subject: string,
-  relation: string,
-  object: string,
-  tuples: readonly RebacTuple[]
-): { readonly allowed: boolean; readonly hops: number } {
-  const queue: { readonly node: string; readonly depth: number }[] = [
-    { node: subject, depth: 0 },
-  ];
-  const visited = new Set<string>([subject]);
-
-  while (queue.length > 0) {
-    const current = queue.shift();
-    if (!current || current.depth > 8) continue;
-
-    for (const tuple of tuples) {
-      if (tuple.subject !== current.node) continue;
-      if (tuple.object === object && tuple.relation === relation) {
-        return { allowed: true, hops: current.depth + 1 };
-      }
-      if (
-        (tuple.relation === "member" || tuple.relation === "parent" || tuple.relation === "owner") &&
-        !visited.has(tuple.object)
-      ) {
-        visited.add(tuple.object);
-        queue.push({ node: tuple.object, depth: current.depth + 1 });
-      }
-    }
-  }
-
-  return { allowed: false, hops: 0 };
 }
 
 export function signRebacOutboxReplay(

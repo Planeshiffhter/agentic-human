@@ -1,3 +1,5 @@
+import * as rebac from "../app/api/v2/r11/rebac-isolation/route";
+import * as rebacAlias from "../app/api/v2/agentic_human/r22-authzed-rebac-tenant-isolation/route";
 import * as replay from "../app/api/v2/r11/execution-replay/route";
 import * as replayAlias from "../app/api/v2/agentic_human/agent-execution-replay-audit-trail/route";
 import { createHmac, randomUUID } from "node:crypto";
@@ -1443,3 +1445,83 @@ it("isolates runtime namespaces, warm downloads and versioned updates through bo
     await owner.query("GRANT INSERT ON agentic_human_batch2_usage_ledger TO "+role);
   }
 });
+
+it("binds R22 checks to authenticated resources, fences writes on revocation and commits one signed outbox entry", async () => {
+  let grant = true;
+  let offline = false;
+  const requests: string[] = [];
+  const secret = randomUUID();
+  const gateway = createServer(async (incoming, res) => {
+    let raw = "";
+    for await (const part of incoming) raw += part;
+    const body = JSON.parse(raw);
+    if (incoming.url !== "/v1/permissions/check" ||
+      incoming.headers.authorization !== "Bearer " + secret ||
+      body.subject.object.objectId !== user ||
+      !body.consistency.fullyConsistent ||
+      body.resource.objectType !== "r11_resource") {
+      res.writeHead(401).end();
+      return;
+    }
+    requests.push(body.permission);
+    if (offline) { res.writeHead(503).end(); return; }
+    const allowed = grant && body.resource.objectId === a + "/doc/protected";
+    res.setHeader("content-type","application/json");
+    res.end(JSON.stringify({permissionship: allowed ? "PERMISSIONSHIP_HAS_PERMISSION" : "PERMISSIONSHIP_NO_PERMISSION",checkedAt:{token: "revision-" + requests.length}}));
+  });
+  await new Promise<void>(resolve=>gateway.listen(0,"127.0.0.1",resolve));
+  const address = gateway.address();
+  if (!address || typeof address === "string") throw Error("No address");
+  vi.stubEnv("R11_R22_ORIGIN", "http://127.0.0.1:" + address.port);
+  vi.stubEnv("R11_R22_TOKEN", secret);
+  vi.stubEnv("R11_R22_MODE", "r22");
+  const obj = "doc:protected";
+  const body = {schemaVersion:1,object:obj,relation:"edit"};
+  const read = (workspace=a,stream=false) => new Request("https://app.example.test/api/v2/r11/rebac-isolation?object="+obj,{
+    headers:{"x-api-key":token,"x-workspace-id":workspace,accept:stream?"text/event-stream":"application/json"}
+  });
+  const counts=async()=>(await owner.query(`SELECT
+    (SELECT count(*)::int FROM agentic_human_reliability_incidents_f09 WHERE tenant_id=$1) AS records,
+    (SELECT count(*)::int FROM agentic_human_batch2_usage_ledger WHERE tenant_id=$1 AND feature_id='R11-F09' AND operation='POST') AS units,
+    (SELECT count(*)::int FROM agentic_human_cloudevents_outbox_f13 WHERE tenant_id=$1 AND idempotency_key LIKE 'R11-F09/%') AS events`,[a])).rows[0];
+  try {
+    const [first,second]=await Promise.all([rebac.POST(request("POST",body,a,"r22")),rebacAlias.POST(request("POST",body,a,"r22"))]);
+    expect([first.status,second.status].sort()).toEqual([200,201]);
+    const {record}=await first.json();
+    expect((await second.json()).record.id).toBe(record.id);
+    expect(record.payload.subject).toBe("user:"+user);
+    expect(record.payload.outboxSignature).toHaveLength(64);
+    expect(record.idempotencyKey).toBeUndefined();
+    expect(await counts()).toEqual({records:1,units:1,events:1});
+    expect((await rebac.GET(read(b))).status).toBe(403);
+    expect((await rebac.POST(request("POST",{...body,object:"doc:other"},a,"r22"))).status).toBe(409);
+    const patch={schemaVersion:1,id:record.id,expectedVersion:1};
+    expect((await rebac.PATCH(request("PATCH",patch,b))).status).toBe(404);
+    expect((await rebacAlias.PATCH(request("PATCH",patch))).status).toBe(200);
+    expect((await rebac.PATCH(request("PATCH",patch))).status).toBe(409);
+    expect(await (await rebac.GET(read(a,true))).text()).toContain(record.payload.object);
+    offline=true;
+    const cached=await rebacAlias.GET(read());
+    expect((await cached.json()).degradedMode).toBe(true);
+    const failed=await rebac.PATCH(request("PATCH",{...patch,expectedVersion:2}));
+    expect(failed.status).toBe(503);
+    expect((await failed.json()).error.code).toBe("OWN19_PROVIDER_UNAVAILABLE");
+    offline=false;
+    grant=false;
+    expect((await rebacAlias.POST(request("POST",body,a,"r22"))).status).toBe(403);
+    expect((await rebac.PATCH(request("PATCH",{...patch,expectedVersion:2}))).status).toBe(403);
+    expect((await rebacAlias.GET(read())).status).toBe(403);
+    expect((await rebacAlias.DELETE(request("DELETE",{...patch,expectedVersion:2}))).status).toBe(403);
+    expect(await counts()).toEqual({records:1,units:1,events:2});
+    grant=true;
+    await owner.query("REVOKE INSERT ON agentic_human_batch2_usage_ledger FROM " + role);
+    try{
+      expect((await rebac.POST(request("POST",body,a,"db-error"))).status).toBe(503);
+      expect(await counts()).toEqual({records:1,units:1,events:2});
+    } finally {await owner.query("GRANT INSERT ON agentic_human_batch2_usage_ledger TO " + role)}
+    expect((await rebacAlias.DELETE(request("DELETE",{...patch,expectedVersion:2}))).status).toBe(200);
+    expect((await (await rebac.GET(read())).json()).records).toEqual([]);
+    expect(await counts()).toEqual({records:1,units:1,events:3});
+    expect(requests).toContain("delete");
+  } finally { gateway.closeAllConnections();gateway.close(); }
+},15000);

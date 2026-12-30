@@ -320,39 +320,33 @@ describe("Batch 2 Production Routes (R11-F06 through R11-F10)", () => {
     expect(accepted.status).toBe(201);
   });
 
-  it("evaluates transitive Zanzibar ReBAC graph + HMAC outbox proof and streams SSE for R11-F09", async () => {
-    const env = createTestEnv();
-    const handlers = createBatch2RouteHandlers("f09", env);
-
-    const res = await handlers.POST(
-      new Request("https://app.example.com/api/v2/r11/rebac-isolation", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${ADMIN_API_KEY}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          subject: "user:alice",
-          relation: "edit",
-          object: "repo:agentic-human",
-          tuples: [
-            { subject: "user:alice", relation: "member", object: "group:core" },
-            { subject: "group:core", relation: "edit", object: "repo:agentic-human" },
-          ],
-        }),
-      })
-    );
+  it("rejects caller-supplied tuples and rechecks the trusted relationship even on replay",async()=>{
+    const env=createTestEnv();
+    let allowed=true;
+    const handlers=createBatch2RouteHandlers("f09",{...env,checkPermission:async(principal,object,permission)=>{
+      expect(principal.actorId).toBe("admin-1");
+      expect(object).toBe("repo:agentic-human");
+      expect(["read","edit"]).toContain(permission);
+      return {allowed,revision:"rev1",cached:false};
+    }});
+    const post=(extra:object={})=>handlers.POST(new Request("https://app.example.com/api/v2/r11/rebac-isolation",{
+      method:"POST",headers:{Authorization:`Bearer ${ADMIN_API_KEY}`,"Idempotency-Key":"receipt"},
+      body:JSON.stringify({schemaVersion:1,object:"repo:agentic-human",relation:"edit",...extra}),
+    }));
+    expect((await post({tuples:[{subject:"admin-1",relation:"edit",object:"repo:agentic-human"}]})).status).toBe(400);
+    expect((await post({subject:"user:alice"})).status).toBe(400);
+    const res=await post();
     expect(res.status).toBe(201);
-    const body = (await res.json()) as {
-      record: { status: string; payload: { allowed: boolean; hops: number; outboxSignature: string } };
-    };
-    expect(body.record.status).toBe("verified");
-    expect(body.record.payload.allowed).toBe(true);
-    expect(body.record.payload.hops).toBe(2);
+    const body=await res.json();
     expect(body.record.payload.outboxSignature).toHaveLength(64);
-
+    expect(body.record.payload.subject).toBe("user:admin-1");
+    expect((await post()).status).toBe(200);
+    expect(env.ledger).toHaveLength(1);
+    allowed=false;
+    expect((await post()).status).toBe(403);
+    allowed=true;
     const sse = await handlers.GET(
-      new Request("https://app.example.com/api/v2/r11/rebac-isolation", {
+      new Request("https://app.example.com/api/v2/r11/rebac-isolation?object=repo:agentic-human", {
         headers: {
           Authorization: `Bearer ${ADMIN_API_KEY}`,
           Accept: "text/event-stream",

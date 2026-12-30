@@ -1,3 +1,5 @@
+import { PgBatch3Repository } from "../batch3/repository";
+import { computeOutboxPartition, signWorkflowOutboxPayload } from "../batch3/domain";
 import { canonicalChecksum } from "../crypto";
 import type { PgExecutor } from "../db";
 
@@ -229,6 +231,39 @@ export class PgBatch2Repository {
   /**
    * Append-only immutable usage ledger: DELETE on feature records NEVER refunds or deletes ledger entries.
    */
+  async rebacReceipt(tenantId:string,id:string) {
+    const {rows}=await this.db.query<RawBatch2Row>(
+      `SELECT * FROM agentic_human_reliability_incidents_f09
+       WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, [tenantId,id]
+    );
+    return rows[0]?mapRow(rows[0]):null;
+  }
+
+  async rebacReceipts(tenantId:string,subject:string,object:string){
+    const {rows}=await this.db.query<RawBatch2Row>(
+      `SELECT * FROM agentic_human_reliability_incidents_f09
+       WHERE tenant_id = $1 AND payload_json->>'subject' = $2
+         AND payload_json->>'object' = $3 AND payload_json->>'schemaVersion' = '1'
+         AND status <> 'deleted' ORDER BY updated_at DESC, id LIMIT 100`,
+      [tenantId,subject,object]
+    );
+    return rows.map(mapRow);
+  }
+
+  // Write the existing F13 outbox in the same workspace transaction as the
+  // receipt and ledger. Do not send user names or permission tuples downstream.
+  async enqueueRebacEvent(row:Batch2Record,eventId:string,eventType:string,secret:string) {
+    const {tenantId,id:workflowId,version,status,auditChecksum}=row;
+    const deliverySignature=signWorkflowOutboxPayload(tenantId,eventId,eventType,secret);
+    const {replayed}=await new PgBatch3Repository(this.db).create("f13",{
+      tenantId,idempotencyKey:"R11-F09/"+eventId,status:"enqueued",
+      payload:{workflowId,outboxEventId:eventId,eventType,deliverySignature,
+        partition:computeOutboxPartition(tenantId,workflowId,16),retryAttempt:0,
+        eventData:{version,status,auditChecksum}},
+    });
+    if(replayed)throw new Error("Duplicate outbox entry");
+  }
+
   async appendUsageLedger(entry: {
     readonly tenantId: string;
     readonly featureId: string;
