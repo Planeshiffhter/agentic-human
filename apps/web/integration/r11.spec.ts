@@ -711,3 +711,49 @@ it("serializes replay appends across both route names and rejects forged, stale 
     await fresh.end();
   }
 });
+
+it("scopes R37 credentials and exports to the current actor and workspace, even on retries", async () => {
+  const primary = await import("../app/api/v2/r11/bi-embed/route");
+  const alias = await import("../app/api/v2/agentic_human/r37-embedded-analytics-executive-dashboards/route");
+  const { generateKeyPairSync } = await import("node:crypto");
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  vi.stubEnv("R11_R37_PRIVATE_KEY", privateKey.export({ type: "pkcs8", format: "pem" }).toString());
+  vi.stubEnv("R11_R37_KEY_ID", "integration");
+  const input = { dashboardId: "workspace-usage", viewerScope: "executive", ttlSeconds: 60 };
+  const issue = () => request("POST", input, a, "session-1");
+  const pair = await Promise.all([primary.POST(issue()), alias.POST(issue())]);
+  expect(pair.map(x => x.status).sort()).toEqual([200, 201]);
+  const session = await pair[0]!.json();
+  const { embedToken, record } = session;
+  expect((await pair[1]!.json()).embedToken).toBe(embedToken);
+  expect((await primary.POST(request("POST", { ...input, ttlSeconds: 45 }, a, "session-1"))).status).toBe(409);
+  const listing = await (await alias.GET(request("GET"))).text();
+  expect(listing).toContain(record.id);
+  expect(listing).not.toContain(embedToken);
+  const persisted = await owner.query("SELECT payload_json FROM agentic_human_report_schedules_f23 WHERE tenant_id=$1 AND id=$2", [a, record.id]);
+  expect(JSON.stringify(persisted.rows)).not.toContain(embedToken);
+  const charges = await owner.query("SELECT count(*)::int AS count FROM agentic_human_batch5_usage_ledger WHERE tenant_id=$1 AND record_id=$2 AND operation='POST'", [a, record.id]);
+  expect(charges.rows[0].count).toBe(1);
+  await owner.query(`INSERT INTO agentic_human_batch5_usage_ledger
+    (tenant_id, feature_id, actor_id, operation, units_consumed, latency_ms, audit_checksum)
+    VALUES ($1, 'marker', $3, 'POST', 41, 3, 'test'), ($2, 'marker', $3, 'POST', 17, 3, 'test')`, [a, b, user]);
+  const download = (workspace: string, credential: string) => new Request("https://app.example.test/?export=1", {
+    headers: { "x-api-key": token, "x-workspace-id": workspace, "x-r37-session": credential },
+  });
+  expect((await primary.GET(download(b, embedToken))).status).toBe(403);
+  expect((await alias.GET(download(a, embedToken + "x"))).status).toBe(403);
+  const result = await alias.GET(download(a, embedToken));
+  expect(result.status).toBe(200);
+  expect(result.headers.get("content-disposition")).toContain("attachment");
+  expect((await result.json()).metrics.filter((m: { featureId: string }) => m.featureId === "marker"))
+    .toEqual([{ featureId: "marker", units: "41" }]);
+  const limited = await primary.POST(request("POST", { ...input, viewerScope: "readonly" }, a, "read-1"));
+  expect((await primary.GET(download(a, (await limited.json()).embedToken))).status).toBe(403);
+  const change = { id: record.id, expectedVersion: 1, status: "expired" };
+  expect((await alias.PATCH(request("PATCH", change))).status).toBe(200);
+  expect((await primary.PATCH(request("PATCH", change))).status).toBe(409);
+  expect((await primary.GET(download(a, embedToken))).status).toBe(403);
+  expect((await alias.POST(issue())).status).toBe(409);
+  expect((await primary.DELETE(request("DELETE", { id: record.id, expectedVersion: 2 }))).status).toBe(200);
+  expect((await (await alias.GET(request("GET"))).text())).not.toContain(record.id);
+});

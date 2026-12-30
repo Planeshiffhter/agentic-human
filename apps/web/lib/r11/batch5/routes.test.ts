@@ -207,7 +207,7 @@ describe("Batch 5 Production Routes (R11-F21 through R11-F25)", () => {
     expect(crdtBody.record.payload.snapshotDigest).toHaveLength(64);
   });
 
-  it("mints signed BI embed tokens for R11-F23 and HTML-escapes report AST for R11-F24", async () => {
+  it("denies self-selected executive scope for R11-F23 and HTML-escapes report AST for R11-F24", async () => {
     const env = createTestEnv();
     const f23 = createBatch5RouteHandlers("f23", env);
     const f24 = createBatch5RouteHandlers("f24", env);
@@ -224,17 +224,14 @@ describe("Batch 5 Production Routes (R11-F21 through R11-F25)", () => {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          dashboardId: "exec-overview",
+          dashboardId: "workspace-usage",
           viewerScope: "executive",
-          ttlSeconds: 600,
+          ttlSeconds: 120,
         }),
       })
     );
-    expect(biRes.status).toBe(201);
-    const biBody = (await biRes.json()) as {
-      record: { payload: { embedToken: string } };
-    };
-    expect(biBody.record.payload.embedToken.split(".")).toHaveLength(3);
+    expect(biRes.status).toBe(403);
+    expect(env.ledger).toHaveLength(0);
 
     const pdfRes = await f24.POST(
       new Request("https://app.example.com/api/v2/r11/pdf-export", {

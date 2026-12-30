@@ -62,6 +62,31 @@ export class PgBatch5Repository {
     return FEATURE_TABLES[feature];
   }
 
+  async embedSessions(tenantId: string, actorId: string, id?: string, lockForUpdate = false) {
+    const result = await this.db.query<RawBatch5Row>(
+      `SELECT id, tenant_id, idempotency_key, status, payload_json, audit_checksum, version, created_at, updated_at
+         FROM agentic_human_report_schedules_f23
+        WHERE tenant_id = $1 AND payload_json->>'actorId' = $2 AND status <> 'deleted'
+          AND ($3::uuid IS NULL OR id = $3)
+        ORDER BY created_at DESC, id LIMIT 50 ${lockForUpdate ? "FOR UPDATE" : "FOR SHARE"}`,
+      [tenantId, actorId, id ?? null]
+    );
+    return result.rows.map(mapRow);
+  }
+
+  // Aggregate only settled ledger entries. Never accept a tenant filter or
+  // arbitrary SQL from an embed client, or mix estimates with provider charges.
+  async workspaceUsage(tenantId: string) {
+    const result = await this.db.query<{ featureId: string; units: string }>(
+      `SELECT feature_id AS "featureId", sum(units_consumed)::text AS units
+         FROM agentic_human_batch5_usage_ledger
+        WHERE tenant_id = $1 AND created_at >= now() - interval '30 days'
+        GROUP BY feature_id ORDER BY feature_id`,
+      [tenantId]
+    );
+    return result.rows;
+  }
+
   async listByTenant(feature: Batch5FeatureKey, tenantId: string): Promise<readonly Batch5Record[]> {
     const table = this.tableFor(feature);
     const res = await this.db.query<RawBatch5Row>(
