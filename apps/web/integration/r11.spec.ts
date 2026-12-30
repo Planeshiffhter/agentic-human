@@ -1182,6 +1182,88 @@ it("serializes replay appends across both route names and rejects forged, stale 
   }
 });
 
+it("replays ordered heartbeats, wakes a second editor and expires only the stale cursor",async()=>{
+ const main=await import("../app/api/v2/r11/co-editing-presence/route");
+ const alias=await import("../app/api/v2/agentic_human/live-human-agent-co-editing-presence/route");
+ const first={roomId:"room-main",sessionId:"alpha",cursorOffset:12,tick:1,vectorClock:{alpha:1}};
+ const post=(body:unknown,key:string)=>request("POST",body,a,key);
+ expect((await main.POST(post({...first,roomId:"doc-"+randomUUID()},"private"))).status).toBe(403);
+ const leave=(sessionId:string,tick:number)=>request("DELETE",{sessionId,tick,roomId:"room-main"},a,"exit-"+sessionId);
+ expect((await alias.DELETE(leave("late",2))).status).toBe(201);
+ expect((await main.POST(post({...first,sessionId:"late"},"overtaken"))).status).toBe(409);
+ expect((await main.POST(post(first,"one"))).status).toBe(201);
+ expect((await (await alias.POST(post(first,"one"))).json()).idempotentReplay).toBe(true);
+ expect((await alias.POST(post({...first,tick:2},"one"))).status).toBe(409);
+ expect((await (await alias.GET(request("GET",undefined,b))).json()).items).toEqual([]);
+ const stream=request("GET");
+ stream.headers.set("accept","text/event-stream");
+ const response=await main.GET(stream);
+ expect(response.headers.get("content-type")).toMatch(/event-stream/);
+ const reader=response.body!.getReader();
+ const read=async()=>new TextDecoder().decode((await reader.read()).value);
+ expect(await read()).toContain('"sessionId":"alpha"');
+ const beta={...first,sessionId:"beta",vectorClock:{beta:1}};
+ expect((await alias.POST(post(beta,"two"))).status).toBe(201);
+ expect(await read()).toContain("event: refresh");
+ expect((await reader.read()).done).toBe(true);
+ expect((await main.POST(post({...beta,tick:2,cursorOffset:7},"move"))).status).toBe(200);
+ expect((await alias.POST(post(beta,"stale"))).status).toBe(409);
+ const current=async()=> (await (await main.GET(request("GET"))).json()).items;
+ expect(await current()).toHaveLength(2);
+ await owner.query("UPDATE agentic_human_core_f03_state_f03 SET updated_at=now()-interval '1 minute' WHERE tenant_id=$1 AND payload_json->>'sessionId'='alpha'",[a]);
+ expect(await current()).toEqual([expect.objectContaining({sessionId:"beta",cursorOffset:7,vectorClock:{beta:2}})]);
+ expect((await main.DELETE(leave("beta",3))).status).toBe(200);
+ expect((await main.POST(post({...beta,tick:4},"ghost"))).status).toBe(409);
+ expect(await current()).toEqual([]);
+});
+
+it("attributes document presence only to the task actor returned by Go and rechecks revocation", async () => {
+  const main = await import("../app/api/v2/r11/co-editing-presence/route");
+  const alias = await import("../app/api/v2/agentic_human/live-human-agent-co-editing-presence/route");
+  const doc = randomUUID(), agent = randomUUID(), taskToken = "mat_" + randomUUID();
+  const roomId = "doc-" + doc;
+  const call = (post?: object, key = "agent") => new Request("https://app.example.test/?roomId=" + roomId, {
+    method: post ? "POST" : "GET",
+    headers: { authorization: "Bearer " + taskToken, "x-workspace-id": a, "idempotency-key": key,
+      "x-agent-id": randomUUID(), "x-actor-source": "member" },
+    body: post && JSON.stringify(post),
+  });
+  const step = { schemaVersion: 1, roomId, sessionId: "agent", tick: 1, cursorOffset: 8, vectorClock: { agent: 1 } };
+  vi.stubEnv("REMOTE_API_URL", "https://go.example.test");
+  let revoked = false, target = a;
+  const network = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, options) => {
+    expect(String(url)).toBe("https://go.example.test/api/docs/" + doc + "/collab-ticket");
+    expect(options?.redirect).toBe("error");
+    const headers = new Headers(options?.headers);
+    expect(headers.has("x-agent-id")).toBe(false);
+    expect(headers.has("x-actor-source")).toBe(false);
+    expect(headers.get("authorization")).toBe("Bearer " + taskToken);
+    if (revoked) return new Response(null, {status:401});
+    return Response.json({enabled:true, document:"doc:" + doc, token:"temporary",
+      taskActor:{userId:user, workspaceId:target, agentId:agent}});
+  });
+  try {
+    const mixed = call(step);
+    mixed.headers.set("x-api-key", token);
+    expect((await main.POST(mixed)).status).toBe(403);
+    expect(network).not.toHaveBeenCalled();
+    expect((await main.POST(call({...step,roomId:"doc-"+randomUUID()}))).status).toBe(403);
+    target=b;
+    expect((await alias.POST(call(step))).status).toBe(403);
+    target=a;
+    expect((await main.POST(call(step))).status).toBe(201);
+    expect((await alias.POST(call(step))).status).toBe(200);
+    const seen=await (await alias.GET(call())).json();
+    expect(seen.items).toEqual([expect.objectContaining({actorId:"agent/"+agent,actorType:"agent",cursorOffset:8})]);
+    expect(JSON.stringify(seen)).not.toContain(taskToken);
+    revoked=true;
+    expect((await main.GET(call())).status).toBe(401);
+    expect((await alias.POST(call({...step,tick:2},"retry"))).status).toBe(401);
+  } finally {
+    network.mockRestore();
+  }
+});
+
 it("requires a fresh document ticket, deduplicates checkpoints and hides private rooms", async () => {
   const primary = await import("../app/api/v2/r11/sync-hub/route");
   const alias = await import("../app/api/v2/agentic_human/yjs-hocuspocus-shared-crdt-sync-hub/route");

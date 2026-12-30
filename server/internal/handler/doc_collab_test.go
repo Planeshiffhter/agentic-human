@@ -233,3 +233,22 @@ func TestDocWritesFallBackWhenCollabIsDown(t *testing.T) {
 	}
 	testutil.Call(t, testHandler.GetDoc, withURLParam(newRequest("GET", "/api/docs/"+doc.ID, nil), "id", doc.ID)).Want(http.StatusOK)
 }
+
+func TestCollabTicketDistinguishesTaskActorsFromMembers(t *testing.T) {
+	doc := createDocForTest(t)
+	useCollab(t, "http://127.0.0.1:8000")
+	const agent = "51111111-1111-4111-9111-111111111111"
+	for _, source := range []string{"", "task_token"} {
+		r := newRequest("POST", "/api/docs/"+doc.ID+"/collab-ticket", nil)
+		r.Header.Set("X-Agent-ID", agent)
+		r.Header.Set("X-Actor-Source", source)
+		var resp DocCollabTicketResponse
+		testutil.Call(t, testHandler.CreateDocCollabTicket, withURLParam(r, "id", doc.ID)).Want(http.StatusOK).JSON(&resp)
+		if source == "" && resp.TaskActor != nil {
+			t.Fatal("unbound agent must not be attributed")
+		}
+		if source != "" && (resp.TaskActor == nil || *resp.TaskActor != (DocTaskActor{UserID: testUserID, AgentID: agent, WorkspaceID: testWorkspaceID})) {
+			t.Fatal("task provenance lost")
+		}
+	}
+}

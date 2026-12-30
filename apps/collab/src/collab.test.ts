@@ -315,6 +315,47 @@ describe("collaboration server", () => {
     }
   });
 
+  it("fans agent and human cursors out to fifty sessions and restores a disconnected editor", async () => {
+    resetDoc("Hello");
+    const peers = await Promise.all(Array.from({ length: 50 }, (_, i) =>
+      connect({ ...((i % 2) ? ada : agent), id: crypto.randomUUID(), name: "Editor " + i })));
+    const elapsed: number[] = [];
+    for (let tick = 1; tick <= 20; tick++) {
+      const writer = peers[tick % peers.length]!;
+      const id = writer.document.clientID;
+      let started = 0;
+      const listeners = peers.filter(peer => peer !== writer).map(({ provider }) =>
+        new Promise<void>(resolve => {
+          const awareness = provider.awareness!;
+          const receive = () => {
+            if (awareness.getStates().get(id)?.cursor?.tick !== tick) return;
+            elapsed.push(performance.now() - started);
+            awareness.off("change", receive);
+            resolve();
+          };
+          awareness.on("change", receive);
+        }));
+      started = performance.now();
+      writer.provider.awareness!.setLocalStateField("cursor", { tick });
+      await Promise.all(listeners);
+    }
+    expect(elapsed).toHaveLength(980);
+    const away = peers[0]!;
+    const epoch = away.document.getMap("meta").get("epoch") as string;
+    away.provider.destroy();
+    const present = peers[1]!;
+    typeInto(present.document, 0, 5, " again");
+    await waitFor(() => markdown(peers[2]!.document) === "Hello again");
+    const start = performance.now();
+    const back = await connect(agent, { document: away.document, epoch });
+    const catchUp = performance.now() - start;
+    expect(markdown(back.document)).toBe("Hello again");
+    expect(Y.encodeStateVector(back.document)).toEqual(Y.encodeStateVector(present.document));
+    elapsed.sort((a,b) => a-b);
+    console.info("F03 local WS fan-out", { sessions: peers.length, samples: elapsed.length,
+      p95Ms: elapsed[Math.ceil(0.95 * elapsed.length) - 1], reconnectMs: catchUp });
+  }, 20000);
+
   it("syncs two editors typing in the same paragraph and credits both", async () => {
     resetDoc("Hello world\n\nSecond");
     const a = await connect(ada);

@@ -167,11 +167,18 @@ type DocCollabTicketRequest struct {
 	State bool `json:"state"`
 }
 
+type DocTaskActor struct {
+	UserID      string `json:"userId"`
+	AgentID     string `json:"agentId"`
+	WorkspaceID string `json:"workspaceId"`
+}
+
 type DocCollabTicketResponse struct {
-	Enabled   bool   `json:"enabled"`
-	Token     string `json:"token,omitempty"`
-	Document  string `json:"document,omitempty"`
-	ExpiresAt string `json:"expires_at,omitempty"`
+	TaskActor *DocTaskActor `json:"taskActor,omitempty"`
+	Enabled   bool          `json:"enabled"`
+	Token     string        `json:"token,omitempty"`
+	Document  string        `json:"document,omitempty"`
+	ExpiresAt string        `json:"expires_at,omitempty"`
 	// State is the base64 Yjs state saved with the doc's current revision.
 	// Omitted when there is none the live session would load as it is.
 	State string `json:"state,omitempty"`
@@ -212,6 +219,12 @@ func (h *Handler) CreateDocCollabTicket(w http.ResponseWriter, r *http.Request) 
 	})
 	resp := DocCollabTicketResponse{
 		Enabled: true, Token: token, Document: document, ExpiresAt: expires.UTC().Format(time.RFC3339),
+	}
+	// Only Auth middleware can set this after it validates a task credential.
+	// The web presence endpoint uses the sponsoring membership for RLS but
+	// displays and orders the agent separately from that member's own cursor.
+	if r.Header.Get("X-Actor-Source") == "task_token" && actorType == "agent" {
+		resp.TaskActor = &DocTaskActor{UserID: userID, AgentID: actorID, WorkspaceID: workspaceID}
 	}
 	if req.State {
 		resp.State = h.docCollabState(r.Context(), doc)
