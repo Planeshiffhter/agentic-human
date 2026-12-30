@@ -918,6 +918,70 @@ it("uses the HTTP retry key in batch 16 and charges just once per distinct creat
   expect(rows.rows.map(row => row.units)).toEqual([0, 1, 1]);
 });
 
+it("keeps rendered reports immutable, private and verifiable across retries and expired links", async () => {
+  const primary = await import("../app/api/v2/r11/pdf-export/route");
+  const alias = await import("../app/api/v2/agentic_human/r01-deterministic-pdf-branded-report-export/route");
+  const report = {reportTitle:"Sales <Q4>", brandName:"A & B", sections:[{heading:"Revenue",body:"<script>unsafe</script>"}]};
+  const send = (body = report) => request("POST",body,a,"export-one");
+  const bytes = Buffer.from("%PDF-1.7\nfixture\n%%EOF");
+  const origin = process.env.R11_R01_ORIGIN, secret = process.env.R11_R01_TOKEN;
+  let damaged = false;
+  let renders = 0;
+  const network = vi.spyOn(globalThis, "fetch").mockImplementation(async (target, options) => {
+    const headers = new Headers(options?.headers);
+    if (headers.get("authorization") !== "Bearer r01-fixture" || headers.get("x-tenant-id") !== a)
+      throw Error("unexpected credentials");
+    if (options?.method === "GET") {
+      if (!String(target).endsWith("/private-job/artifact")) throw Error("unexpected path");
+      return new Response(damaged ? Buffer.from("%PDF-1.7\ndamaged\n%%EOF") : bytes,
+        {headers:{"content-type":"application/pdf"}});
+    }
+    renders++;
+    const {html} = JSON.parse(String(options?.body));
+    if (html.includes("<script>") || !html.includes("A &amp; B")) throw Error("unsafe input");
+    return Response.json({id:"private-job", tenant_id:a,idempotency_key:headers.get("idempotency-key"),
+      status:"completed",degraded_fallback_used:false,pdf_profile:"PDF/A-2b",pdf_sha256:sha256Hex(bytes),
+      pdf_bytes:bytes.length,payload_json:{html,source_type:"html"}});
+  });
+  try {
+    process.env.R11_R01_ORIGIN="https://pdf.example.test";
+    delete process.env.R11_R01_TOKEN;
+    expect((await primary.POST(send())).status).toBe(503);
+    expect(network).not.toHaveBeenCalled();
+    process.env.R11_R01_TOKEN="r01-fixture";
+    const responses=await Promise.all([primary.POST(send()),alias.POST(send())]);
+    expect(responses.map(r=>r.status).sort()).toEqual([200,201]);
+    expect(renders).toBe(1);
+    const result=await responses[0]!.json();
+    expect(JSON.stringify(result)).not.toMatch(/private-job|htmlMarkup|r01-fixture/);
+    const {id,artifact}=result.record;
+    expect((await alias.POST(send({...report,brandName:"Other"}))).status).toBe(409);
+    const get=(path:string,ws=a)=>alias.GET(new Request(new URL(path,"https://app.example.test"),{headers:request("GET",undefined,ws).headers}));
+    expect((await get(artifact,b)).status).toBe(403);
+    expect((await get(artifact+"0")).status).toBe(403);
+    const file=await get(artifact);
+    expect(file.status).toBe(200);
+    expect(Buffer.from(await file.arrayBuffer())).toEqual(bytes);
+    damaged=true;
+    expect((await get(artifact)).status).toBe(503);
+    damaged=false;
+    const clock=vi.spyOn(Date,"now").mockReturnValue(Date.now()+301000);
+    try {expect((await get(artifact)).status).toBe(403);} finally {clock.mockRestore();}
+    const edit=()=>request("PATCH",{id,status:"archived",expectedVersion:1});
+    expect((await primary.PATCH(edit())).status).toBe(200);
+    expect((await primary.PATCH(edit())).status).toBe(409);
+    expect((await get(artifact)).status).toBe(403);
+    expect((await alias.DELETE(request("DELETE",{id,expectedVersion:2}))).status).toBe(200);
+    expect((await primary.POST(send())).status).toBe(409);
+    expect((await (await primary.GET(request("GET"))).json()).records).toEqual([]);
+  } finally {
+    network.mockRestore();
+    if(origin===undefined)delete process.env.R11_R01_ORIGIN;else process.env.R11_R01_ORIGIN=origin;
+    if(secret===undefined)delete process.env.R11_R01_TOKEN;else process.env.R11_R01_TOKEN=secret;
+  }
+});
+
+
 it("denies writes as soon as a membership is revoked", async () => {
   await owner.query("DELETE FROM member WHERE user_id=$1 AND workspace_id=$2", [user, b]);
   try {

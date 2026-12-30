@@ -98,19 +98,18 @@ export const F23CreateSchema = z.object({
   status: z.enum(["active", "minted", "expired"]).default("minted"),
 });
 
-export const F24CreateSchema = z.object({
+export const F24CreateSchema = z.strictObject({
   reportTitle: z.string().min(1).max(200),
   brandName: z.string().min(1).max(120).default("Kestrel R11"),
   sections: z
     .array(
-      z.object({
+      z.strictObject({
         heading: z.string().min(1).max(160),
         body: z.string().min(1).max(4000),
       })
     )
     .min(1)
     .max(25),
-  status: z.enum(["active", "queued", "rendered"]).default("rendered"),
 });
 
 export const F25CreateSchema = z.object({
@@ -255,7 +254,7 @@ export function renderDeterministicReportAst(input: {
         `<section><h2>${escapeHtml(s.heading)}</h2><p>${escapeHtml(s.body)}</p></section>`
     )
     .join("");
-  const htmlMarkup = `<!doctype html><html><head><title>${escapeHtml(input.reportTitle)}</title></head><body><header><span>${escapeHtml(input.brandName)}</span><h1>${escapeHtml(input.reportTitle)}</h1></header><main>${bodyHtml}</main></body></html>`;
+  const htmlMarkup = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(input.reportTitle)}</title></head><body><header><span>${escapeHtml(input.brandName)}</span><h1>${escapeHtml(input.reportTitle)}</h1></header><main>${bodyHtml}</main></body></html>`;
   return {
     htmlMarkup,
     renderDigest: sha256Hex(htmlMarkup),
