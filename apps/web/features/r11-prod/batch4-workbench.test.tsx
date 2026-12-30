@@ -3,6 +3,9 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Batch4Workbench } from "./batch4-workbench";
 
+vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "tenant-alpha" }));
+vi.mock("@multica/core/platform", () => ({ getCurrentWsId: () => "tenant-alpha" }));
+
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();

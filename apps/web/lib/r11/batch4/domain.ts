@@ -98,9 +98,9 @@ export const F19CreateSchema = z.object({
   status: z.enum(["active", "in_progress", "completed"]).default("in_progress"),
 });
 
-export const F20CreateSchema = z.object({
+export const F20CreateSchema = z.strictObject({
   planTier: z.enum(["free", "pro", "team", "enterprise"]).default("pro"),
-  billingPeriod: z.string().regex(/^\d{4}-\d{2}$/),
+  billingPeriod: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
   usageUnits: z.number().int().min(0).max(10_000_000),
   seatCount: z.number().int().min(1).max(10_000).default(1),
   status: z.enum(["active", "within_quota", "overage"]).default("active"),

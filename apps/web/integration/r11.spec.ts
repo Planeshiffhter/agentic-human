@@ -1,3 +1,6 @@
+import * as billing from "../app/api/v2/r11/billing-metering/route";
+import * as billingAlias from "../app/api/v2/agentic_human/stripe-usage-metering-self-serve-billing/route";
+import { createHmac } from "node:crypto";
 import * as replay from "../app/api/v2/r11/execution-replay/route";
 import * as replayAlias from "../app/api/v2/agentic_human/agent-execution-replay-audit-trail/route";
 import { randomUUID } from "node:crypto";
@@ -709,5 +712,69 @@ it("serializes replay appends across both route names and rejects forged, stale 
     expect((await fresh.query("SELECT r11_replay_digest(t) AS digest FROM agentic_human_core_f04_state_f04 t WHERE id=$1", [items[0].id])).rows[0].digest).toBe(items[0].auditChecksum);
   } finally {
     await fresh.end();
+  }
+});
+
+it("reconciles signed events in either order and meters an acknowledged R07 receipt only once", async () => {
+  const account = { customer: "cus_test", subscription: "sub_test", price: "price_test", meter: "usage", live: false };
+  const key = "whsec_" + randomUUID();
+  vi.stubEnv("R11_BILLING_ACCOUNTS", JSON.stringify({ [a]: account, [b]: { ...account, customer: "cus_b", subscription: "sub_b" } }));
+  vi.stubEnv("R11_STRIPE_WEBHOOK_KEY", key);
+  vi.stubEnv("R11_STRIPE_METER_KEY", "rk_test_" + randomUUID());
+  const now = Math.floor(Date.now() / 1000);
+  function event(id: string, created: number, status: string, workspace = a, invoice = false) {
+    const object = invoice ? {
+      id: "in_test", status, customer: account.customer, parent: { subscription_details: { subscription: account.subscription } },
+      lines: { has_more: false, data: [{ pricing: { price_details: { price: account.price } },
+        quantity: 1, period: { start: now - 100, end: now + 100 } }] },
+    } : {
+      id: account.subscription, customer: account.customer, status,
+      items: { has_more: false, data: [{ price: { id: account.price } }] },
+    };
+    const payload = { id, created, type: invoice ? "invoice.paid" : "customer.subscription.updated",
+      livemode: false, data: { object } };
+    const incoming = request("POST", payload, workspace, randomUUID());
+    const mac = createHmac("sha256", key).update(now + "." + JSON.stringify(payload)).digest("hex");
+    incoming.headers.set("stripe-signature", "t=" + now + ",v1=" + mac);
+    return incoming;
+  }
+  const current = () => event("evt_new", now, "active");
+  const invalid = current();
+  invalid.headers.set("stripe-signature", "t=" + now + ",v1=00");
+  expect((await billing.POST(invalid)).status).toBe(401);
+  expect((await billing.POST(event("evt_new", now, "active", b))).status).toBe(400);
+  const posted = await Promise.all([billing.POST(current()), billingAlias.POST(current())]);
+  expect(posted.map(r => r.status).sort()).toEqual([200, 201]);
+  expect((await billing.POST(event("evt_new", now, "past_due"))).status).toBe(409);
+  expect((await billingAlias.POST(event("evt_old", now - 1, "canceled"))).status).toBe(201);
+  expect((await billing.POST(event("evt_bill", now, "paid", a, true))).status).toBe(201);
+  const read = async () => (await billingAlias.GET(request("GET"))).json();
+  expect(await read()).toMatchObject({ status: "active", invoices: [{ billed: 1, recorded: 0, matched: false }] });
+  expect(await (await billing.GET(request("GET", undefined, b))).json()).toMatchObject({ status: "unknown", invoices: [] });
+  const windowId = randomUUID();
+  const receiptId = randomUUID();
+  await owner.query(`INSERT INTO agentic_human_telemetry_slo_windows_f11
+    (id,tenant_id,idempotency_key,payload_json,audit_checksum) VALUES ($1,$2,$3,'{"schemaVersion":1,"metricsSent":true}','fixture')`,
+    [windowId, a, windowId]);
+  await owner.query(`INSERT INTO agentic_human_batch3_usage_ledger
+    (id,tenant_id,feature_id,actor_id,operation,units_consumed,record_id,audit_checksum)
+    VALUES ($1,$2,'R11-F11',$3,'POST',1,$4,'fixture')`, [receiptId, a, user, windowId]);
+  const send = (workspace = a) => request("PATCH", { schemaVersion: 1, receiptId }, workspace);
+  const provider = vi.fn().mockRejectedValueOnce(new Error("lost acknowledgement"))
+    .mockResolvedValueOnce(Response.json({ object: "billing.meter_event", identifier: "r11-" + receiptId,
+      event_name: "usage", livemode: false, payload: { stripe_customer_id: account.customer, value: "1" } }));
+  vi.stubGlobal("fetch", provider);
+  try {
+    expect((await billing.PATCH(send(b))).status).toBe(404);
+    expect((await billing.PATCH(send())).status).toBe(503);
+    expect((await read()).invoices[0].matched).toBe(false);
+    const results = await Promise.all([billing.PATCH(send()), billingAlias.PATCH(send())]);
+    expect(results.map(r => r.status).sort()).toEqual([200, 201]);
+    expect(provider).toHaveBeenCalledTimes(2);
+    for (const call of provider.mock.calls) expect(call[1].headers["idempotency-key"]).toBe("r11-" + receiptId);
+    expect(await read()).toMatchObject({ status: "active", invoices: [{ billed: 1, recorded: 1, matched: true }] });
+    expect((await billing.DELETE(request("DELETE", { id: receiptId }))).status).toBe(409);
+  } finally {
+    vi.unstubAllGlobals();
   }
 });
