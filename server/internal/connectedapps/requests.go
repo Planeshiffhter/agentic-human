@@ -258,7 +258,7 @@ func (s *Service) approve(ctx context.Context, workspaceID, actorID, requestID p
 		return decided, nil
 	}
 
-	final, note := s.executeApproved(ctx, decided)
+	final, note := s.executeApproved(ctx, decided, s.signDecision(decided))
 	s.publishChange(final)
 	s.resume(ctx, final, actorID, note)
 	return final, nil
@@ -421,7 +421,7 @@ func personalOwner(req db.AppActionRequest) pgtype.UUID {
 // executeApproved runs an approved request. The agent's app, the account and
 // the rules are checked again: anything that changed while the request waited
 // and now forbids the call fails the request instead of running it.
-func (s *Service) executeApproved(ctx context.Context, req db.AppActionRequest) (db.AppActionRequest, string) {
+func (s *Service) executeApproved(ctx context.Context, req db.AppActionRequest, signature []byte) (db.AppActionRequest, string) {
 	label := fmt.Sprintf("%s request %s (%s)", appLabel(req.ToolkitSlug), util.UUIDToString(req.ID), req.ToolSlug)
 	call := toolCall{
 		workspaceID: req.WorkspaceID, taskID: req.TaskID, agentID: req.AgentID,
@@ -471,7 +471,12 @@ func (s *Service) executeApproved(ctx context.Context, req db.AppActionRequest) 
 	if Decide(req.ToolkitSlug, app.Level, class, rule) == PolicyBlock {
 		return fail("a rule now blocks this call")
 	}
-	// Last: it counts the call, which runs right after.
+	if class != req.ActionClass || tool.Slug != req.ToolSlug || acct.scope != req.AccountScope {
+		return fail("the approved tool scope has changed")
+	}
+	if err := s.reserveDispatch(ctx, req, signature); err != nil {
+		return fail("the signed approval could not be consumed")
+	}
 	if s.quota != nil {
 		countedIn, exceeded := s.quota.Admit(ctx, req.WorkspaceID)
 		if exceeded != nil {

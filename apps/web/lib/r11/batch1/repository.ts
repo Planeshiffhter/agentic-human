@@ -313,7 +313,8 @@ export class PgBatch1Repository {
     const res = await this.db.query(
       `UPDATE ${table}
        SET deleted_at = NOW(), status = 'deleted', updated_at = NOW()
-       WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL`,
+       WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL
+         ${feature === "f05" ? "AND status = 'pending' AND id NOT LIKE 'dispatch/%'" : ""}`,
       [tenantId, id]
     );
     return res.rowCount > 0;

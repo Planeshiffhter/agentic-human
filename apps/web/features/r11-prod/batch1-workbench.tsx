@@ -5,6 +5,7 @@ import { UnavailableBatch, useInstalledTabs } from "./installed-tabs";
 import { Checkpoints } from "./checkpoints";
 import { TaskBoard } from "./task-board";
 import { PresenceRoom } from "./presence-room";
+import { ApprovalQueue } from "./approval-queue";
 import { ExecutionReplay } from "./execution-replay";
 import { workspaceRequest } from "./workspace-request";
 
@@ -64,14 +65,7 @@ function buildCreateBody(tab: Batch1FeatureKey, title: string): Record<string, u
     case "f04":
       throw new Error("Use the append-only replay form");
     case "f05":
-      return {
-        toolName: title,
-        requestedScope: "repo:read",
-        rationale: "Routine scoped execution",
-        policyNodes: ["auth", "allow"],
-        policyEdges: [{ from: "auth", to: "allow" }],
-        decision: "pending",
-      };
+      throw new Error("Use the scoped policy form");
   }
 }
 
@@ -125,7 +119,7 @@ function InstalledWorkbench({ tabs, initial }: {
   }, [currentTab.endpoint]);
 
   useEffect(() => {
-    if (activeTab !== "f04" && activeTab !== "f02" && activeTab !== "f03") void fetchItems();
+    if (activeTab !== "f04" && activeTab !== "f02" && activeTab !== "f03" && activeTab !== "f05") void fetchItems();
   }, [activeTab, fetchItems]);
 
   async function handleCreate(event: FormEvent<HTMLFormElement>) {
@@ -164,7 +158,7 @@ function InstalledWorkbench({ tabs, initial }: {
     setErrorMessage(null);
     setSuccessMessage(null);
     try {
-      const nextStatus = activeTab === "f05" ? "approved" : "completed";
+      const nextStatus = "completed";
       const response = await workspaceRequest(currentTab.endpoint, {
         method: "PATCH",
         credentials: "include",
@@ -220,7 +214,7 @@ function InstalledWorkbench({ tabs, initial }: {
             Batch 1 (R11-F01 to R11-F05) — Authenticated PostgreSQL-backed control plane
           </p>
         </div>
-        {activeTab !== "f04" && activeTab !== "f02" && activeTab !== "f03" && <span
+        {activeTab !== "f04" && activeTab !== "f02" && activeTab !== "f03" && activeTab !== "f05" && <span
           role="status"
           className={`rounded-md px-3 py-1 text-xs font-medium ${
             degradedMode
@@ -251,7 +245,7 @@ function InstalledWorkbench({ tabs, initial }: {
       </nav>
 
       {activeTab === "f01" && <Checkpoints endpoint={currentTab.endpoint} />}
-      {activeTab === "f02" ? <TaskBoard endpoint={currentTab.endpoint} /> : activeTab === "f03" ? <PresenceRoom endpoint={currentTab.endpoint} /> : activeTab === "f04" ? <ExecutionReplay endpoint={currentTab.endpoint} /> : <>
+      {activeTab === "f02" ? <TaskBoard endpoint={currentTab.endpoint} /> : activeTab === "f03" ? <PresenceRoom endpoint={currentTab.endpoint} /> : activeTab === "f05" ? <ApprovalQueue endpoint={currentTab.endpoint} /> : activeTab === "f04" ? <ExecutionReplay endpoint={currentTab.endpoint} /> : <>
       <form onSubmit={handleCreate} className="flex flex-wrap gap-2">
         <label htmlFor="r11-create-input" className="sr-only">
           New {currentTab.code} entry label
@@ -315,7 +309,7 @@ function InstalledWorkbench({ tabs, initial }: {
                   onClick={() => void handleAdvanceStatus(item)}
                   className="rounded-md border px-3 py-1 text-xs font-medium"
                 >
-                  {activeTab === "f05" ? "Approve" : "Complete"}
+                  Complete
                 </button>
                 <button
                   type="button"
