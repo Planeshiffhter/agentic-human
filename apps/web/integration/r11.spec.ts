@@ -1607,3 +1607,20 @@ it("binds R22 checks to authenticated resources, fences writes on revocation and
     expect(requests).toContain("delete");
   } finally { gateway.closeAllConnections();gateway.close(); }
 },15000);
+
+it("binds a policy key to only one scope during concurrent creation", async () => {
+  const policy = createBatch1RouteHandlers("f05");
+  const scopes = ["repo:read", "repo:write", "repo:read", "repo:write"];
+  const responses = await Promise.all(scopes.map(requestedScope => policy.POST(request("POST", {
+    schemaVersion: 1, toolName: "inspect", requestedScope, rationale: "Check", policyNodes: ["verify"],
+  }, b, "race-policy"))));
+  expect(responses.map(r => r.status).sort()).toEqual([200, 201, 409, 409]);
+  const winner = responses.findIndex(r => r.status === 201);
+  for (const [index, response] of responses.entries()) {
+    const data = await response.json();
+    if (scopes[index] !== scopes[winner]) {
+      expect(data.error.code).toBe("IDEMPOTENCY_CONFLICT");
+      expect(data.item).toBeUndefined();
+    } else expect(data.item.payloadJson.requestedScope).toBe(scopes[winner]);
+  }
+});

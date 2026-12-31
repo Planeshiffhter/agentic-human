@@ -313,6 +313,31 @@ describe("Batch 1 REST API Positive & Negative Coverage (R11-F01 to R11-F05)", (
     expect(rateLimited.status).toBe(429);
   });
 
+  it("R11-F05 reserves runner receipts and refuses scope edits or decision erasure", async () => {
+    const { deps } = createTestHarness();
+    const handlers = createBatch1RouteHandlers("f05", deps);
+    const call = (method: "POST" | "PATCH" | "DELETE", body: object, key = "review-one") =>
+      handlers[method](new Request("https://example.com/api/v2/r11/approval-queues", {
+        method, headers: { "x-api-key": "admin-key", "content-type": "application/json", "idempotency-key": key },
+        body: JSON.stringify(body),
+      }));
+    const policy = { toolName: "inspect", requestedScope: "repo:read", rationale: "Verify", policyNodes: ["read"] };
+    const reserved = "dispatch/11111111-1111-4111-8111-111111111111";
+    expect((await call("POST", policy, reserved)).status).toBe(400);
+    expect((await call("DELETE", { id: reserved })).status).toBe(409);
+    expect((await call("PATCH", { id: reserved, expectedVersion: 1, status: "approved" })).status).toBe(409);
+    expect((await call("POST", { ...policy, protocol: "r11.connected-apps.v1" })).status).toBe(400);
+    const created = await call("POST", policy);
+    expect(created.status).toBe(201);
+    const { item: { id } } = await created.json();
+    expect((await call("POST", { ...policy, requestedScope: "repo:write" })).status).toBe(409);
+    const approve = { id, expectedVersion: 1, status: "approved" };
+    expect((await call("PATCH", { ...approve, payloadPatch: { requestedScope: "repo:write" } })).status).toBe(409);
+    expect((await call("PATCH", approve)).status).toBe(200);
+    expect((await call("DELETE", { id })).status).toBe(409);
+    expect((await call("PATCH", { ...approve, status: "rejected", expectedVersion: 2 })).status).toBe(409);
+  });
+
   it("R11-F05: blocks non-admin approvals with 403 and seals admin approvals via HMAC-SHA256 without exposing secret", async () => {
     const { deps } = createTestHarness();
     const handlers = createBatch1RouteHandlers("f05", deps);

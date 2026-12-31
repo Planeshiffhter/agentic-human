@@ -778,6 +778,13 @@ func main() {
 	go runCommentIdempotencySweeper(sweepCtx, queries)
 	if h.ConnectedApps != nil {
 		go h.ConnectedApps.RunSweeper(sweepCtx)
+		if path := os.Getenv("R11_APPROVAL_SOCKET"); path != "" {
+			go func() {
+				if err := h.ConnectedApps.ServeApprovalChecks(sweepCtx, path); err != nil {
+					slog.Error("approval check listener unavailable", "error", err)
+				}
+			}()
+		}
 	}
 	go heartbeatScheduler.Run(sweepCtx)
 	go runAutopilotFailureMonitor(autopilotCtx, queries, bus, envFailureMonitorConfig())

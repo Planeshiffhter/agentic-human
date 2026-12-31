@@ -211,7 +211,8 @@ function makeHandlers(feature: Batch1FeatureKey, depsOverride?: Batch1HandlerDep
     if ((feature === "f04" || feature === "f02") && !suppliedKey) {
       return createNoStoreJsonResponse({ error: { code: "MISSING_IDEMPOTENCY_KEY" } }, 400);
     }
-    if (feature === "f01" && suppliedKey?.startsWith("checkpoint/")) {
+    if ((feature === "f01" && suppliedKey?.startsWith("checkpoint/")) ||
+        (feature === "f05" && suppliedKey?.startsWith("dispatch/"))) {
       return createNoStoreJsonResponse({ error: { code: "RESERVED_IDEMPOTENCY_KEY" } }, 400);
     }
     const idempotencyKey = feature === "f04" ? `note/${actorId}/${suppliedKey}` : suppliedKey || randomUUID();
@@ -221,7 +222,7 @@ function makeHandlers(feature: Batch1FeatureKey, depsOverride?: Batch1HandlerDep
       idempotencyKey
     );
     if (existing) {
-      if (feature === "f02" && (existing.payloadJson.createdBy !== actorId ||
+      if ((feature === "f02" || feature === "f05") && (existing.payloadJson.createdBy !== actorId ||
           existing.payloadJson.requestDigest !== canonicalChecksum(parsed.data))) {
         return createNoStoreJsonResponse({ error: { code: "IDEMPOTENCY_CONFLICT" } }, 409);
       }
@@ -285,6 +286,10 @@ function makeHandlers(feature: Batch1FeatureKey, depsOverride?: Batch1HandlerDep
           400
         );
       }
+      // Policy records cannot authorize an actual dispatch. The runner alone
+      // can append the separate one-use receipt after human approval.
+      payloadJson.protocol = "policy-v1";
+      payloadJson.requestDigest = canonicalChecksum(parsed.data);
       status = f05Data.decision;
       approvalSeal = computeApprovalSeal(
         {
@@ -318,6 +323,19 @@ function makeHandlers(feature: Batch1FeatureKey, depsOverride?: Batch1HandlerDep
       auditChecksum,
       ...(approvalSeal !== undefined ? { approvalSeal } : {}),
     });
+
+    // Another transaction may have won the unique key after the initial lookup.
+    if (feature === "f05" && created.id !== recordId) {
+      if (created.payloadJson.createdBy !== actorId ||
+          created.payloadJson.requestDigest !== payloadJson.requestDigest) {
+        return createNoStoreJsonResponse({ error: { code: "IDEMPOTENCY_CONFLICT" } }, 409);
+      }
+      return createNoStoreJsonResponse({
+        featureId: meta.featureId, idempotentReplay: true, item: created,
+        serverLatencyMs: measureLatencyMs(startMs),
+        event: buildCloudEvent(feature, tenantId, created.id, { replay: true, auditChecksum: created.auditChecksum }),
+      }, 200);
+    }
 
     if (feature === "f02") {
       const f02Data = parsed.data as ReturnType<typeof F02CreateSchema.parse>;
@@ -412,6 +430,10 @@ function makeHandlers(feature: Batch1FeatureKey, depsOverride?: Batch1HandlerDep
     if (feature === "f01" && parsed.data.id.startsWith("checkpoint/")) {
       return createNoStoreJsonResponse({ error: { code: "IMMUTABLE_CHECKPOINT" } }, 409);
     }
+    if (feature === "f05" && (parsed.data.id.startsWith("dispatch/") ||
+        !["approved", "rejected"].includes(parsed.data.status) || Object.keys(parsed.data.payloadPatch).length)) {
+      return createNoStoreJsonResponse({ error: { code: "IMMUTABLE_APPROVAL_SCOPE" } }, 409);
+    }
     const existing = await deps.repo.getById(feature, tenantId, parsed.data.id);
     if (!existing) {
       return createNoStoreJsonResponse(
@@ -420,9 +442,13 @@ function makeHandlers(feature: Batch1FeatureKey, depsOverride?: Batch1HandlerDep
       );
     }
 
+    if (feature === "f05" && existing.status !== "pending") {
+      return createNoStoreJsonResponse({ error: { code: "DECISION_ALREADY_RECORDED" } }, 409);
+    }
     const nextPayload: Record<string, unknown> = {
       ...existing.payloadJson,
       ...parsed.data.payloadPatch,
+      ...(feature === "f05" ? { decision: parsed.data.status } : {}),
       updatedBy: actorId,
     };
 
@@ -530,6 +556,12 @@ function makeHandlers(feature: Batch1FeatureKey, depsOverride?: Batch1HandlerDep
 
     if (feature === "f01" && parsed.data.id.startsWith("checkpoint/")) {
       return createNoStoreJsonResponse({ error: { code: "IMMUTABLE_CHECKPOINT" } }, 409);
+    }
+    if (feature === "f05") {
+      const record = await deps.repo.getById(feature, tenantId, parsed.data.id);
+      if (parsed.data.id.startsWith("dispatch/") || (record && record.status !== "pending")) {
+        return createNoStoreJsonResponse({ error: { code: "IMMUTABLE_HISTORY" } }, 409);
+      }
     }
     const deleted = await deps.repo.softDelete(
       feature,

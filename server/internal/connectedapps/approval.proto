@@ -1,0 +1,10 @@
+syntax = "proto3";
+package multica.approval.v1;
+import "google/protobuf/wrappers.proto";
+
+service Approval {
+  // A 96-byte proof has the workspace UUID, request UUID (16 bytes each)
+  // and the 64-byte Ed25519 signature of the canonical approved decision.
+  // True is advisory only. The runner still consumes the signed grant.
+  rpc Check(google.protobuf.BytesValue) returns (google.protobuf.BoolValue);
+}

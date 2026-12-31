@@ -101,11 +101,12 @@ export const F04CreateSchema = z.strictObject({
   expectedVersion: z.number().int().nonnegative().optional(),
 });
 
-export const F05CreateSchema = z.object({
+export const F05CreateSchema = z.strictObject({
+  schemaVersion: z.literal(1).default(1),
   toolName: z.string().min(1).max(128),
   requestedScope: z.string().min(1).max(256),
   rationale: z.string().min(1).max(500),
-  policyNodes: z.array(z.string().min(1).max(128)).min(1).max(100),
+  policyNodes: z.array(z.string().min(1).max(128)).min(1).max(100).refine(nodes => new Set(nodes).size === nodes.length),
   policyEdges: z.array(DagEdgeSchema).max(250).default([]),
   decision: z.enum(["pending", "approved", "rejected"]).default("pending"),
 });
