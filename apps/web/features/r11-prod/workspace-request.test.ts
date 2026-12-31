@@ -28,7 +28,10 @@ it("sends the readable session proof only on local document routes", async () =>
   vi.stubGlobal("document", { cookie: "multica_csrf=legacy; multica_csrf_session=current" });
   await workspaceRequest("/api/v2/r11/sync-hub?roomId=id", {});
   await workspaceRequest("/api/v2/r11/co-editing-presence", {});
+  await workspaceRequest("/api/v2/r11/crdt-multiplayer?roomId=id", {});
+  await workspaceRequest("/api/v2/r11/crdt-multiplayer-elsewhere", {});
   await workspaceRequest("https://different.example/api/v2/r11/sync-hub", {});
-  expect(send.mock.calls.map(([, init]) => new Headers(init.headers).get("x-csrf-token"))).toEqual(["current", "current", null]);
+  expect(send.mock.calls.map(([, init]) => new Headers(init.headers).get("x-csrf-token"))).toEqual(["current", "current", "current", null, null]);
   expect(send.mock.calls[0]?.[1].redirect).toBe("error");
+  expect(send.mock.calls[2]?.[1].redirect).toBe("error");
 });

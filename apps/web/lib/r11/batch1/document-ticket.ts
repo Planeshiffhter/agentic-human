@@ -28,7 +28,8 @@ export async function documentTicket(request: Request, tenantId: string, roomId:
   });
   if (!response.ok) return [401, 403, 404].includes(response.status) ? 403 : 503;
   const result = z
-    .object({ enabled: z.literal(true), document: z.literal("doc:" + roomId), token: z.string().min(1) })
+    .object({ enabled: z.literal(true), document: z.literal("doc:" + roomId), token: z.string().min(1),
+      aclRevision: z.union([z.string().min(1).max(128), z.int().nonnegative()]).optional() })
     .safeParse(await response.json());
   if (!result.success) return 503;
   return result.data;

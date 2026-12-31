@@ -5,7 +5,7 @@ export function workspaceRequest(path: string, init: RequestInit) {
   const workspace = getCurrentWsId();
   if (workspace) headers.set("x-workspace-id", workspace);
   else headers.delete("x-workspace-id");
-  if (/^\/api\/v2\/r11\/(sync-hub|co-editing-presence)(\?|$)/.test(path) && typeof document !== "undefined") {
+  if (/^\/api\/v2\/r11\/(sync-hub|co-editing-presence|crdt-multiplayer)(\?|$)/.test(path) && typeof document !== "undefined") {
     const read = (name: string) => document.cookie.split(/;\s*/).find(pair => pair.startsWith(name + "="))?.slice(name.length + 1);
     const csrf = read("multica_csrf_session") || read("multica_csrf");
     if (csrf) headers.set("x-csrf-token", csrf);

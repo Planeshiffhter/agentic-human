@@ -605,6 +605,77 @@ describe("collaboration server", () => {
     expect(again.document.getMap("meta").get("epoch")).toBe(epoch);
   });
 
+  it("propagates each of 25 editors' deltas to all 24 peers", async () => {
+    resetDoc("hello");
+    const peers = await Promise.all(Array.from({ length: 25 }, (_, index) =>
+      connect({ type: "member", id: crypto.randomUUID(), name: "Editor " + index }),
+    ));
+    const latencies: number[] = [];
+    for (const writer of peers) {
+      const received = peers.filter((other) => other !== writer).map(({ document }) =>
+        new Promise<number>((resolve) => document.once("update", () => resolve(performance.now()))),
+      );
+      const start = performance.now();
+      typeInto(writer.document, 0, 0, "a");
+      for (const arrival of await Promise.all(received)) latencies.push(arrival - start);
+    }
+    expect(latencies).toHaveLength(600);
+    const reference = Y.encodeStateVector(peers[0]!.document);
+    for (const { document } of peers) {
+      expect(markdown(document)).toBe("a".repeat(25) + "hello");
+      expect(Y.encodeStateVector(document)).toEqual(reference);
+    }
+    const p95 = latencies.sort((a, b) => a - b)[Math.ceil(0.95 * latencies.length) - 1]!;
+    console.info("F22 local websocket P95 (ms)", p95);
+    // Shared CI runners vary. Enforce the budget on the dedicated load run.
+    if (process.env.R11_ASSERT_LATENCY === "1") expect(p95).toBeLessThan(40);
+  }, 15000);
+
+  it.each(["Ada", "Bob"])("restores concurrent offline edits with %s reconnecting first", async (first) => {
+    resetDoc("First\n\nSecond");
+    const a = await connect(ada);
+    const b = await connect(bob);
+    const epoch = a.document.getMap("meta").get("epoch") as string;
+    const snapshot = Y.encodeStateVector(a.document);
+    expect(Y.decodeStateVector(Y.encodeStateVector(b.document))).toEqual(Y.decodeStateVector(snapshot));
+    a.provider.destroy();
+    b.provider.destroy();
+    await waitFor(() => collab.server.hocuspocus.getDocumentsCount() === 0);
+
+    typeInto(a.document, 0, 5, " Ada");
+    typeInto(b.document, 1, 6, " Bob");
+    const deltaA = Y.encodeStateAsUpdate(a.document, snapshot);
+    const deltaB = Y.encodeStateAsUpdate(b.document, snapshot);
+    const joinAda = () => connect(ada, { document: a.document, epoch });
+    const joinBob = () => connect(bob, { document: b.document, epoch });
+    const earlier = await (first === "Ada" ? joinAda() : joinBob());
+    const later = await (first === "Ada" ? joinBob() : joinAda());
+    const expected = "First Ada\n\nSecond Bob";
+    await waitFor(() => markdown(a.document) === expected && markdown(b.document) === expected);
+    const vector = (doc: Y.Doc) => Y.decodeStateVector(Y.encodeStateVector(doc));
+    expect(vector(a.document)).toEqual(vector(b.document));
+    expect(a.document.getMap("meta").get("epoch")).toBe(epoch);
+
+    // Duplicated deltas after a lost acknowledgement must not repeat an edit.
+    Y.applyUpdate(earlier.document, deltaA);
+    Y.applyUpdate(later.document, deltaB);
+    expect(markdown(earlier.document)).toBe(expected);
+    expect(markdown(later.document)).toBe(expected);
+    earlier.provider.setAwarenessField("user", { name: "ephemeral-editor" });
+    const names = (client: typeof earlier) =>
+      [...client.provider.awareness!.getStates().values()].map(state => state.user?.name);
+    await waitFor(() => names(later).includes("ephemeral-editor"));
+    await waitFor(() => fake.content === expected);
+    earlier.provider.destroy();
+    await waitFor(() => !names(later).includes("ephemeral-editor"));
+    later.provider.destroy();
+    await waitFor(() => collab.server.hocuspocus.getDocumentsCount() === 0);
+    const restored = await connect(ada);
+    expect(markdown(restored.document)).toBe(expected);
+    expect(vector(restored.document)).toEqual(vector(a.document));
+    expect(names(restored)).not.toContain("ephemeral-editor");
+  });
+
   it("catches up on a write made while it was down and keeps edits made offline", async () => {
     resetDoc("First\n\nSecond");
     const a = await connect(ada);

@@ -414,6 +414,10 @@ jobs:
 
       - name: Start the API and the web app
         run: |
+          export COLLAB_SECRET="$(openssl rand -hex 32)"
+          export COLLAB_INTERNAL_URL=http://127.0.0.1:8095
+          export R11_COLLAB_ORIGIN="$COLLAB_INTERNAL_URL"
+          (cd apps/collab && MULTICA_API_URL=http://127.0.0.1:8080 nohup node --import tsx src/index.ts > "$RUNNER_TEMP/collab.log" 2>&1 &)
           (cd server && nohup ./bin/server > "$RUNNER_TEMP/api.log" 2>&1 &)
           export R11_SIGNING_SECRET="$(openssl rand -hex 32)"
           export R11_REDIS_URL=redis://127.0.0.1:6379

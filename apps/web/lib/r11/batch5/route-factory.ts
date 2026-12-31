@@ -1,3 +1,4 @@
+import { multiplayerHandlers } from "./multiplayer";
 import { withR11Runtime } from "../runtime";
 import { randomUUID } from "node:crypto";
 import {
@@ -23,11 +24,9 @@ import {
   EdgePatchSchema,
   EdgeDeleteSchema,
   F21CreateSchema,
-  F22CreateSchema,
   F23CreateSchema,
   F24CreateSchema,
   F25CreateSchema,
-  mergeCrdtStateVectors,
   mintSignedBiEmbedToken,
   renderDeterministicReportAst,
 } from "./domain";
@@ -56,7 +55,7 @@ function measureLatencyMs(startMs: number): number {
 }
 
 function computeEnrichedPayload(
-  feature: Batch5FeatureKey,
+  feature: Exclude<Batch5FeatureKey, "f22">,
   rawBody: unknown,
   tenantId: string,
   signingSecret: string
@@ -85,29 +84,6 @@ function computeEnrichedPayload(
         reductionPercent: perf.reductionPercent,
         cacheHitRatio: perf.cacheHitRatio,
         targetMet: perf.targetMet,
-      },
-    };
-  }
-
-  if (feature === "f22") {
-    const parsed = F22CreateSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return {
-        ok: false,
-        statusCode: 400,
-        code: "VALIDATION_ERROR",
-        message: parsed.error.issues[0]?.message ?? "Invalid R11-F22 payload",
-      };
-    }
-    const merged = mergeCrdtStateVectors(parsed.data.localClock, parsed.data.remoteClock);
-    return {
-      ok: true,
-      status: parsed.data.status,
-      payload: {
-        documentId: parsed.data.documentId,
-        activeEditors: parsed.data.activeEditors,
-        mergedClock: merged.mergedClock,
-        snapshotDigest: merged.snapshotDigest,
       },
     };
   }
@@ -204,11 +180,13 @@ export function createBatch5RouteHandlers(
   feature: Batch5FeatureKey,
   depsOverride?: Batch5HandlerDeps
 ) {
-  if (depsOverride) return makeHandlers(feature, depsOverride);
-  return withR11Runtime(feature, makeHandlers(feature));
+  const handlers = feature === "f22"
+    ? multiplayerHandlers(async () => depsOverride ?? resolveDefaultDeps())
+    : makeHandlers(feature, depsOverride);
+  return depsOverride ? handlers : withR11Runtime(feature, handlers);
 }
 
-function makeHandlers(feature: Batch5FeatureKey, depsOverride?: Batch5HandlerDeps) {
+function makeHandlers(feature: Exclude<Batch5FeatureKey, "f22">, depsOverride?: Batch5HandlerDeps) {
   const meta = BATCH5_FEATURES[feature];
 
   async function getDeps(): Promise<Batch5HandlerDeps> {
