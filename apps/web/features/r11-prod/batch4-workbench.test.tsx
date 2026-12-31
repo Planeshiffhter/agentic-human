@@ -1,83 +1,66 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Batch4Workbench } from "./batch4-workbench";
 
+vi.mock("@multica/core/hooks", () => ({
+  useWorkspaceId: () => "tenant-alpha",
+}));
+vi.mock("@multica/core/platform", () => ({
+  getCurrentWsId: () => "tenant-alpha",
+}));
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
 });
 
 describe("Batch4Workbench UI", () => {
-  it("renders empty state, healthy badge, and creates an R11-F16 record", async () => {
+  it("creates a scoped R11-F16 grant and clears its key on tab switch", async () => {
     const fetchMock = vi
       .fn()
-      .mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => ({
-          featureId: "R11-F16",
+      .mockResolvedValueOnce(
+        Response.json({ tenantId: "tenant-alpha", records: [] }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({
           tenantId: "tenant-alpha",
-          degradedMode: false,
-          latencyMs: 1.8,
-          records: [],
-        }),
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        status: 201,
-        json: async () => ({
+          sdkKey: "only-once",
           record: {
             id: "rec-f16-1",
-            tenantId: "tenant-alpha",
-            idempotencyKey: "ui-f16-1",
-            status: "frozen",
-            payload: {},
-            auditChecksum: "abcdef1234567890",
             version: 1,
-            updatedAt: new Date().toISOString(),
+            tenantId: "tenant-alpha",
+            status: "frozen",
+            payload: { grantName: "sdk-grant-prod", scopes: ["issues:read"] },
           },
         }),
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => ({
-          featureId: "R11-F16",
+      )
+      .mockResolvedValue(
+        Response.json({
           tenantId: "tenant-alpha",
+          records: [],
           degradedMode: false,
-          latencyMs: 1.5,
-          records: [
-            {
-              id: "rec-f16-1",
-              tenantId: "tenant-alpha",
-              idempotencyKey: "ui-f16-1",
-              status: "frozen",
-              payload: {},
-              auditChecksum: "abcdef1234567890",
-              version: 1,
-              updatedAt: new Date().toISOString(),
-            },
-          ],
         }),
-      });
+      );
     vi.stubGlobal("fetch", fetchMock);
-
     render(<Batch4Workbench />);
-
-    await waitFor(() => {
-      expect(screen.getByText(/No R11-F16 records found/i)).toBeTruthy();
-    });
-    expect(screen.getByTestId("health-badge").textContent).toBe("Healthy");
-
-    fireEvent.change(screen.getByLabelText(/Record label or period/i), {
+    fireEvent.click(screen.getByText("Refresh history"));
+    await screen.findByText("No SDK grants.");
+    fireEvent.change(screen.getByLabelText("Grant name"), {
       target: { value: "sdk-grant-prod" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /Create R11-F16/i }));
-
-    await waitFor(() => {
-      expect(screen.getByText("rec-f16-1")).toBeTruthy();
-    });
+    fireEvent.click(screen.getByText("Create grant"));
+    await screen.findByText("rec-f16-1");
+    expect(screen.getByLabelText("SDK key")).toHaveValue("only-once");
+    fireEvent.click(screen.getByRole("button", { name: /R11-F18/i }));
+    await screen.findByText(/No R11-F18 records found/i);
+    expect(screen.getByTestId("health-badge")).toHaveTextContent("Healthy");
+    expect(screen.queryByLabelText("SDK key")).toBeNull();
   });
 
   it("renders degraded fallback badge and displays auth error alert", async () => {
@@ -87,7 +70,7 @@ describe("Batch4Workbench UI", () => {
         ok: true,
         status: 200,
         json: async () => ({
-          featureId: "R11-F16",
+          featureId: "R11-F18",
           tenantId: "tenant-alpha",
           degradedMode: true,
           latencyMs: 8.2,
@@ -104,17 +87,20 @@ describe("Batch4Workbench UI", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     render(<Batch4Workbench />);
+    fireEvent.click(screen.getByRole("button", { name: /R11-F18/i }));
 
     await waitFor(() => {
       expect(screen.getByTestId("health-badge").textContent).toBe(
-        "Degraded Fallback Active"
+        "Degraded Fallback Active",
       );
     });
 
     fireEvent.click(screen.getByRole("button", { name: /R11-F20/i }));
 
     await waitFor(() => {
-      expect(screen.getByRole("alert").textContent).toContain("Authentication required");
+      expect(screen.getByRole("alert").textContent).toContain(
+        "Authentication required",
+      );
     });
   });
 });

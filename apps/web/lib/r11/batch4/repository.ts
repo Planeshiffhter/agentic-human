@@ -290,6 +290,13 @@ export class PgBatch4Repository {
     return res.rowCount > 0;
   }
 
+  async lockGrant(tenantId:string,id:string) {
+    const {rows}=await this.db.query<RawBatch4Row>(
+     `SELECT * FROM agentic_human_api_key_grants_f16
+      WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,[tenantId,id]);
+    return rows[0]?mapRow(rows[0]):null;
+  }
+
   async appendUsageLedger(entry: {
     readonly tenantId: string;
     readonly featureId: string;

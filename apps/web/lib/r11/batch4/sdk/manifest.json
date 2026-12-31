@@ -1,0 +1,32 @@
+{
+  "contractVersion": "v1.0",
+  "schemaChecksum": "dc0636caa61b80d7a91f287a255703409483c688bb18bac5621bf3a119a4a355",
+  "openapi": "9eb25030ac819fe4c562b1e868ad17c996d7d5f24bebd296410225f296da8748",
+  "grpc": "1f13b3a0a3134e6f60040be71a3e9c190c24080d89c8ac928630051be6d4c56e",
+  "clients": {
+    "go": "08296185ab2160bc7559cf107f9bdb877988a81ca8e77c4d58ad0df3707c515e",
+    "typescript": "2ec33fd81def4a178ec32278220860f4d9e94818d699fe195b5064ab3d6cb286"
+  },
+  "operations": [
+    {
+      "id": "getIssue",
+      "scope": "issues:read"
+    },
+    {
+      "id": "patchIssue",
+      "scope": "issues:write"
+    },
+    {
+      "id": "listIssueComments",
+      "scope": "comments:read"
+    },
+    {
+      "id": "createIssueComment",
+      "scope": "comments:write"
+    },
+    {
+      "id": "listTaskMessages",
+      "scope": "tasks:read"
+    }
+  ]
+}
