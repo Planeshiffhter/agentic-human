@@ -62,6 +62,23 @@ export class PgBatch5Repository {
     return FEATURE_TABLES[feature];
   }
 
+  // Serialize revisions per workspace and flag across replicas. Immutable
+  // receipts are the high-water mark even after a process restart.
+  async latestRollout(tenantId: string, flagKey: string) {
+    await this.db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+      JSON.stringify(["r16", tenantId, flagKey]),
+    ]);
+    const result = await this.db.query<{ revision: string; digest: string }>(
+      `SELECT payload_json->>'ruleRevision' AS revision, payload_json->>'ruleDigest' AS digest
+       FROM agentic_human_experiment_assignments_f25
+       WHERE tenant_id=$1 AND idempotency_key LIKE 'r16/%' AND payload_json->>'flagKey'=$2
+       ORDER BY (payload_json->>'ruleRevision')::bigint DESC LIMIT 1`,
+      [tenantId, flagKey],
+    );
+    const row = result.rows[0];
+    return row ? { revision: Number(row.revision), digest: row.digest } : null;
+  }
+
   async listByTenant(feature: Batch5FeatureKey, tenantId: string): Promise<readonly Batch5Record[]> {
     const table = this.tableFor(feature);
     const res = await this.db.query<RawBatch5Row>(
@@ -155,6 +172,9 @@ export class PgBatch5Repository {
     const current = currentRes.rows[0];
     if (!current) return { ok: false, reason: "not_found" };
     const mapped = mapRow(current);
+    if (feature === "f25" && mapped.idempotencyKey.startsWith("r16/")) {
+      return { ok: false, reason: "version_conflict" };
+    }
     if (mapped.version !== input.expectedVersion) {
       return { ok: false, reason: "version_conflict" };
     }
@@ -207,6 +227,7 @@ export class PgBatch5Repository {
     const res = await this.db.query<{ id: string }>(
       `DELETE FROM ${table}
         WHERE tenant_id = $1 AND id = $2
+          ${feature === "f25" ? "AND idempotency_key NOT LIKE 'r16/%'" : ""}
        RETURNING id`,
       [tenantId, id]
     );

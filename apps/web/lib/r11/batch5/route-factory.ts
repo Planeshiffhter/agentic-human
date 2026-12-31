@@ -1,3 +1,5 @@
+import { assignSignedFlag } from "./r16";
+import { evaluateRollout } from "./rollout";
 import { withR11Runtime } from "../runtime";
 import { randomUUID } from "node:crypto";
 import {
@@ -179,13 +181,16 @@ function computeEnrichedPayload(
       message: parsed.error.issues[0]?.message ?? "Invalid R11-F25 payload",
     };
   }
-  const flag = evaluateFeatureFlagBucket({
-    tenantId,
-    flagKey: parsed.data.flagKey,
-    subjectKey: parsed.data.subjectKey,
-    rolloutPercent: parsed.data.rolloutPercent,
-    variants: parsed.data.variants,
-  });
+  const disabled = parsed.data.status === "disabled";
+  const flag = parsed.data.algorithm === "murmur3"
+    ? evaluateRollout({ tenantId, ...parsed.data, disabled })
+    : evaluateFeatureFlagBucket({
+        tenantId,
+        flagKey: parsed.data.flagKey,
+        subjectKey: parsed.data.subjectKey,
+        rolloutPercent: disabled ? 0 : parsed.data.rolloutPercent,
+        variants: parsed.data.variants,
+      });
   return {
     ok: true,
     status: flag.enabled ? "assigned" : "disabled",
@@ -193,6 +198,8 @@ function computeEnrichedPayload(
       flagKey: parsed.data.flagKey,
       subjectKey: parsed.data.subjectKey,
       rolloutPercent: parsed.data.rolloutPercent,
+      algorithm: parsed.data.algorithm,
+      inputChecksum: canonicalChecksum(parsed.data),
       bucket: flag.bucket,
       enabled: flag.enabled,
       assignedVariant: flag.assignedVariant,
@@ -314,6 +321,14 @@ function makeHandlers(feature: Batch5FeatureKey, depsOverride?: Batch5HandlerDep
       );
     }
 
+    if (feature === "f25") {
+      if (rawBody && typeof rawBody === "object" && "schemaVersion" in rawBody) {
+        return assignSignedFlag(request, rawBody, tenantId, actorId, deps.repo);
+      }
+      if (request.headers.get("idempotency-key")?.trim().startsWith("r16/")) {
+        return createNoStoreJsonResponse({ error: { code: "RESERVED_KEY" } }, 400);
+      }
+    }
     const computed = computeEnrichedPayload(feature, rawBody, tenantId, deps.signingSecret);
     if (!computed.ok) {
       return createNoStoreJsonResponse(
@@ -335,12 +350,12 @@ function makeHandlers(feature: Batch5FeatureKey, depsOverride?: Batch5HandlerDep
       },
     });
 
-    if (feature === "f21" && replayed && record.payload.inputChecksum !== computed.payload.inputChecksum) {
+    if ((feature === "f21" || feature === "f25") && replayed && record.payload.inputChecksum !== computed.payload.inputChecksum) {
       return createNoStoreJsonResponse({ error: { code: "KEY_CONFLICT" } }, 409);
     }
     if (feature === "f21" && !replayed) await deps.edge?.invalidate(tenantId);
     const latencyMs = measureLatencyMs(startMs);
-    if (feature !== "f21" || !replayed) await deps.repo.appendUsageLedger({
+    if ((feature !== "f21" && feature !== "f25") || !replayed) await deps.repo.appendUsageLedger({
       tenantId,
       featureId: meta.featureId,
       actorId,
