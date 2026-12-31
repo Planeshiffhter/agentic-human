@@ -1,6 +1,8 @@
 import { pairSession } from "./pair-session";
 import { rebacHandlers } from "./rebac-handlers";
 import type { CheckPermission } from "./r22-client";
+import { transfer, transferPrefix } from "./handoff";
+import { readArtifact } from "../release-artifact";
 import { withR11Runtime } from "../runtime";
 import { randomUUID } from "node:crypto";
 import {
@@ -332,7 +334,7 @@ function makeHandlers(feature: Batch2FeatureKey, depsOverride?: Batch2HandlerDep
 
     let rawBody: unknown;
     try {
-      rawBody = await request.json();
+      rawBody = feature === "f06" ? await readArtifact(request) : await request.json();
     } catch {
       return createNoStoreJsonResponse(
         { error: { code: "INVALID_JSON", message: "Request body must be valid JSON" } },
@@ -340,12 +342,18 @@ function makeHandlers(feature: Batch2FeatureKey, depsOverride?: Batch2HandlerDep
       );
     }
 
+    if (feature === "f06" && rawBody && typeof rawBody === "object" && "schemaVersion" in rawBody) {
+      return transfer(request, rawBody, auth.principal, deps.repo);
+    }
     const idempotencyKey =
       request.headers.get("idempotency-key")?.trim() ||
       `auto-${randomUUID()}`;
 
     if (feature === "f07" && idempotencyKey.startsWith("pair/")) {
       return createNoStoreJsonResponse({error:{code:"RESERVED_KEY"}},400);
+    }
+    if (feature === "f06" && idempotencyKey.startsWith(transferPrefix)) {
+      return createNoStoreJsonResponse({ error: { code: "RESERVED_KEY" } }, 400);
     }
     const computed = computeEnrichedPayload(
       feature,
@@ -442,7 +450,7 @@ function makeHandlers(feature: Batch2FeatureKey, depsOverride?: Batch2HandlerDep
 
     let rawBody: unknown;
     try {
-      rawBody = await request.json();
+      rawBody = feature === "f06" ? await readArtifact(request) : await request.json();
     } catch {
       return createNoStoreJsonResponse(
         { error: { code: "INVALID_JSON", message: "Request body must be valid JSON" } },
@@ -450,6 +458,9 @@ function makeHandlers(feature: Batch2FeatureKey, depsOverride?: Batch2HandlerDep
       );
     }
 
+    if (feature === "f06" && rawBody && typeof rawBody === "object" && "schemaVersion" in rawBody) {
+      return transfer(request, rawBody, auth.principal, deps.repo);
+    }
     const parsed = (feature === "f08" ? isolationPatch : Batch2PatchSchema).safeParse(rawBody);
     if (!parsed.success) {
       return createNoStoreJsonResponse(

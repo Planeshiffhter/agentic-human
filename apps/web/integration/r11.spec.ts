@@ -1607,3 +1607,68 @@ it("binds R22 checks to authenticated resources, fences writes on revocation and
     expect(requests).toContain("delete");
   } finally { gateway.closeAllConnections();gateway.close(); }
 },15000);
+
+it("reconciles a lost forge reply against the signed recipient commit and charges once",async()=>{
+ const main=await import("../app/api/v2/r11/cross-repo-handoff/route");
+ const alias=await import("../app/api/v2/agentic_human/cross-repo-context-handoff-bus/route");
+ const sourceSha="a".repeat(40),targetBase="b".repeat(40),tip="c".repeat(40);
+ const input={schemaVersion:1,forge:"github",sourceRepo:"team/from",targetRepo:"team/to",sourceSha,targetBase,summary:"follow up"};
+ const config={workspace:a,sourceRepo:input.sourceRepo,targetRepo:input.targetRepo,token:randomUUID(),key:randomUUID()};
+ vi.stubEnv("R11_GITHUB_HANDOFF",JSON.stringify(config));
+ let created=0,ref="",message="",tamper=false;
+ const forge=vi.spyOn(globalThis,"fetch").mockImplementation(async(url,options)=>{
+  const target=new URL(String(url));
+  expect(target.origin).toBe("https://api.github.com");
+  expect(options?.redirect).toBe("error");
+  expect(new Headers(options?.headers).get("authorization")).toBe("Bearer "+config.token);
+  const path=target.pathname,tree={sha:"d".repeat(40)};
+  if(path==="/repos/team/from/git/commits/"+sourceSha)return Response.json({sha:sourceSha,tree});
+  if(path==="/repos/team/to/git/commits/"+targetBase)return Response.json({sha:targetBase,tree});
+  if(path.startsWith("/repos/team/to/git/ref/heads/r11/handoff-"))return ref?Response.json({ref,object:{type:"commit",sha:tip}}):new Response(null,{status:404});
+  if(path==="/repos/team/to/git/commits"&&options?.method==="POST"){
+   const commit=JSON.parse(String(options.body));
+   expect(commit.parents).toEqual([targetBase]);
+   expect(commit.tree).toBe(tree.sha);
+   message=commit.message;
+   return Response.json({sha:tip,tree});
+  }
+  if(path==="/repos/team/to/git/refs"&&options?.method==="POST"){
+   created++;
+   ref=JSON.parse(String(options.body)).ref;
+   throw Error("Remote ref was created but the response timed out");
+  }
+  if(path==="/repos/team/to/git/commits/"+tip)return Response.json({sha:tip,tree,parents:[{sha:targetBase}],message:tamper?message.replace("follow up","tampered"):message});
+  throw Error("Unexpected forge call");
+ });
+ try{
+  const send=(body:unknown=input,workspace=a)=>request("POST",body,workspace,"transfer-1");
+  expect((await alias.POST(send(input,b))).status).toBe(403);
+  const first=await main.POST(send());
+  expect(first.status).toBe(201);
+  const {record}=await first.json();
+  expect(record.status).toBe("queued");
+  expect(JSON.stringify(record)).not.toContain(config.token);
+  expect((await alias.POST(send({...input,summary:"changed"}))).status).toBe(409);
+  expect(forge).not.toHaveBeenCalled();
+  const confirm={id:record.id,schemaVersion:1,action:"deliver",expectedVersion:1};
+  const patch=(body:unknown=confirm,workspace=a)=>request("PATCH",body,workspace,"transfer-1");
+  expect((await alias.PATCH(patch(confirm,b))).status).toBe(404);
+  expect((await main.PATCH(patch({...confirm,expectedVersion:2}))).status).toBe(400);
+  expect((await alias.PATCH(patch({id:record.id,expectedVersion:1,status:"completed"}))).status).toBe(409);
+  expect((await main.PATCH(patch())).status).toBe(503);
+  expect(created).toBe(1);
+  const ledger=async()=> (await owner.query("SELECT units_consumed FROM agentic_human_batch2_usage_ledger WHERE record_id=$1",[record.id])).rows;
+  expect(await ledger()).toEqual([]);
+  tamper=true;
+  expect((await alias.PATCH(patch())).status).toBe(409);
+  tamper=false;
+  const pair=await Promise.all([alias.PATCH(patch()),main.PATCH(patch())]);
+  const results=await Promise.all(pair.map(r=>r.json()));
+  expect(results.map(r=>r.replayed).sort()).toEqual([false,true]);
+  expect(results[0].record).toMatchObject({status:"delivered",version:2,payload:{receipt:{commit:tip}}});
+  expect(created).toBe(1);
+  expect(await ledger()).toEqual([{units_consumed:1}]);
+  expect((await alias.DELETE(request("DELETE",{id:record.id}))).status).toBe(404);
+  expect((await (await main.GET(request("GET",undefined,b))).json()).records).toEqual([]);
+ }finally{forge.mockRestore()}
+});
