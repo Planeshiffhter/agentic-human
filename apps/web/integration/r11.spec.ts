@@ -920,6 +920,26 @@ it("uses the HTTP retry key in batch 16 and charges just once per distinct creat
   expect(rows.rows.map(row => row.units)).toEqual([0, 1, 1]);
 });
 
+it("keeps a rollout cohort across aliases and rejects changed retries without charging twice", async () => {
+  const primary = await import("../app/api/v2/r11/feature-flags/route");
+  const alias = await import("../app/api/v2/agentic_human/r16-feature-flags-controlled-rollout-sdk/route");
+  const rule={flagKey:"editor",subjectKey:"worker",algorithm:"murmur3",rolloutPercent:100};
+  const post=()=>request("POST",rule,a,"rollout-one");
+  const pair=await Promise.all([primary.POST(post()),alias.POST(post())]);
+  expect(pair.map(r=>r.status).sort()).toEqual([200,201]);
+  const [first,second]=await Promise.all(pair.map(r=>r.json()));
+  expect(first.record.id).toEqual(second.record.id);
+  expect(first.record.payload.enabled).toBe(true);
+  const off={...rule,status:"disabled"};
+  expect((await primary.POST(request("POST",off,a,"rollout-one"))).status).toBe(409);
+  const paused=await alias.POST(request("POST",off,a,"rollout-two"));
+  expect((await paused.json()).record.payload).toMatchObject({bucket:first.record.payload.bucket,enabled:false,assignedVariant:"control"});
+  const other=await primary.GET(request("GET",undefined,b));
+  expect((await other.json()).records).toEqual([]);
+  const charges=await owner.query("SELECT count(*)::int AS n FROM agentic_human_batch5_usage_ledger WHERE tenant_id=$1 AND feature_id='R11-F25' AND operation='POST'",[a]);
+  expect(charges.rows[0].n).toBe(2);
+});
+
 it("denies writes as soon as a membership is revoked", async () => {
   await owner.query("DELETE FROM member WHERE user_id=$1 AND workspace_id=$2", [user, b]);
   try {
@@ -1607,3 +1627,77 @@ it("binds R22 checks to authenticated resources, fences writes on revocation and
     expect(requests).toContain("delete");
   } finally { gateway.closeAllConnections();gateway.close(); }
 },15000);
+
+it("verifies R16 signatures, fences rollback and preserves each cohort across route instances", async () => {
+  const primary = await import("../app/api/v2/r11/feature-flags/route");
+  const alias = await import("../app/api/v2/agentic_human/r16-feature-flags-controlled-rollout-sdk/route");
+  const {generateKeyPairSync,sign} = await import("node:crypto");
+  const {publicKey,privateKey} = generateKeyPairSync("ed25519");
+  const flagKey = "checkout";
+  const rule = {schemaVersion:1,tenantId:a,flagKey,revision:1,disabled:false,expiresAt:Date.now()+60000,rolloutPercent:100,variants:["baseline","next"]};
+  const restore = ["R11_R16_PUBLIC_KEY","R11_R16_TOKEN","R11_R16_RULES_URL"].map(k=>[k,process.env[k]] as const);
+  let invalid=false;
+  const network=vi.spyOn(globalThis,"fetch").mockImplementation(async (url,options)=>{
+    const headers=new Headers(options?.headers);
+    if(String(url)!=="https://rules.example.test/active?flagKey=checkout"||headers.get("authorization")!=="Bearer local-only"||options?.redirect!=="error"||headers.get("x-tenant-id")!==a)throw Error("Unexpected rule request");
+    const body=JSON.stringify(rule);
+    const signature=sign(null,Buffer.from(body),privateKey).toString("base64");
+    return new Response(invalid?body+" ":body,{headers:{"x-r16-signature":signature}});
+  });
+  const run=(key:string,api=primary)=>api.POST(request("POST",{schemaVersion:1,flagKey},a,key));
+  try{
+    process.env.R11_R16_RULES_URL="https://rules.example.test/active";
+    process.env.R11_R16_PUBLIC_KEY=publicKey.export({type:"spki",format:"pem"}).toString();
+    delete process.env.R11_R16_TOKEN;
+    expect((await run("r16-first")).status).toBe(503);
+    expect(network).not.toHaveBeenCalled();
+    process.env.R11_R16_TOKEN="local-only";
+    const first=await run("r16-first");
+    expect(first.status).toBe(201);
+    const {record}=await first.json();
+    expect(record.payload.enabled).toBe(true);
+    const replay = await run("r16-first", alias);
+    expect(replay.status).toBe(200);
+    expect(await replay.json()).toMatchObject({
+      replayed: true,
+      record: { id: record.id, payload: { bucket: record.payload.bucket } },
+    });
+    const charges = () => owner.query(
+      "SELECT count(*)::int AS count FROM agentic_human_batch5_usage_ledger WHERE tenant_id=$1 AND record_id=$2",
+      [a, record.id],
+    );
+    expect((await charges()).rows[0].count).toBe(1);
+    rule.disabled=true;
+    expect((await run("r16-next")).status).toBe(409);
+    rule.revision=2;
+    const staleRetry = await run("r16-first", alias);
+    expect(staleRetry.status).toBe(409);
+    expect(await staleRetry.json()).toMatchObject({ error: { code: "KEY_CONFLICT" } });
+    expect((await charges()).rows[0].count).toBe(1);
+    const blocked=await run("r16-next",alias);
+    expect(blocked.status).toBe(201);
+    expect((await blocked.json()).record.payload).toMatchObject({enabled:false,assignedVariant:"baseline",bucket:record.payload.bucket});
+    rule.disabled=false;
+    rule.revision=1;
+    expect((await run("r16-stale")).status).toBe(409);
+    rule.revision=3;
+    const resumed=await run("r16-new");
+    expect((await resumed.json()).record.payload).toMatchObject({enabled:true,assignedVariant:record.payload.assignedVariant,bucket:record.payload.bucket});
+    const change={id:record.id,expectedVersion:1,status:"disabled",payloadPatch:{}};
+    expect((await alias.PATCH(request("PATCH",change))).ok).toBe(false);
+    expect((await primary.DELETE(request("DELETE",{id:record.id}))).ok).toBe(false);
+    invalid=true;
+    expect((await run("r16-tampered")).status).toBe(503);
+    invalid=false;
+    rule.tenantId=b;
+    expect((await run("r16-cross")).status).toBe(503);
+    rule.tenantId=a;
+    rule.expiresAt=Date.now()-1;
+    expect((await run("r16-expired")).status).toBe(503);
+  }finally{
+    network.mockRestore();
+    for(const [key,value] of restore){
+      if(value===undefined)delete process.env[key];else process.env[key]=value;
+    }
+  }
+});

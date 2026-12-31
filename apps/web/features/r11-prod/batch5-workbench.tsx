@@ -5,7 +5,8 @@ import { UnavailableBatch, useInstalledTabs } from "./installed-tabs";
 import { EdgePanel } from "./edge-panel";
 import { workspaceRequest } from "./workspace-request";
 
-import { useCallback, useEffect, useState } from "react";
+import { getCurrentWsId } from "@multica/core/platform";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 type Batch5TabKey = "f21" | "f22" | "f23" | "f24" | "f25";
 
@@ -89,10 +90,8 @@ const TAB_CONFIG: readonly {
     endpoint: "/api/v2/r11/feature-flags",
     sampleLabel: "new-swarm-ui",
     buildSampleBody: (label) => ({
+      schemaVersion: 1,
       flagKey: label,
-      subjectKey: "user-42",
-      rolloutPercent: 50,
-      variants: ["control", "treatment"],
     }),
   },
 ];
@@ -149,6 +148,8 @@ function RecordPanel({ currentTab }: { currentTab: (typeof TAB_CONFIG)[number] }
   const [inputLabel, setInputLabel] = useState<string>("");
   const [submitting, setSubmitting] = useState<boolean>(false);
 
+  const pendingFlag = useRef<{ scope: string; key: string } | null>(null);
+
   const loadRecords = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -186,15 +187,27 @@ function RecordPanel({ currentTab }: { currentTab: (typeof TAB_CONFIG)[number] }
     setError(null);
     setStatusMessage(null);
     try {
+      const body = JSON.stringify(currentTab.buildSampleBody(label));
+      const signedFlag = currentTab.key === "f25";
+      let key = `ui-${currentTab.key}-${Date.now()}`;
+      if (signedFlag) {
+        const scope = JSON.stringify([getCurrentWsId(), body]);
+        if (pendingFlag.current?.scope !== scope) {
+          pendingFlag.current = { scope, key: `ui-f25-${crypto.randomUUID()}` };
+        }
+        key = pendingFlag.current.key;
+      }
       const res = await workspaceRequest(currentTab.endpoint, {
         method: "POST",
         credentials: "include",
         headers: {
           "Content-Type": "application/json",
-          "Idempotency-Key": `ui-${currentTab.key}-${Date.now()}`,
+          "Idempotency-Key": key,
         },
-        body: JSON.stringify(currentTab.buildSampleBody(label)),
+        body,
       });
+      // Keep the key if the response was lost. A definitive rejection ends this attempt.
+      if (signedFlag && res.status >= 400 && res.status < 500) pendingFlag.current = null;
       const data = (await res.json()) as {
         readonly record?: Batch5ApiRecord;
         readonly error?: { readonly message: string };
@@ -203,6 +216,7 @@ function RecordPanel({ currentTab }: { currentTab: (typeof TAB_CONFIG)[number] }
         setError(data.error?.message ?? `Create failed (${res.status})`);
         return;
       }
+      pendingFlag.current = null;
       setInputLabel("");
       setStatusMessage(`Created ${currentTab.featureId} record ${data.record?.id ?? ""}`);
       await loadRecords();
@@ -361,7 +375,9 @@ function RecordPanel({ currentTab }: { currentTab: (typeof TAB_CONFIG)[number] }
                   Status: {rec.status} | v{rec.version} | Checksum: {rec.auditChecksum.slice(0, 12)}
                 </span>
               </div>
-              <div className="flex items-center gap-2">
+              {currentTab.key === "f25" && rec.idempotencyKey.startsWith("r16/") ? (
+                <span>Signed revision {String(rec.payload.ruleRevision)} · {String(rec.payload.assignedVariant)}</span>
+              ) : <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => void handleTransitionStatus(rec)}
@@ -376,7 +392,7 @@ function RecordPanel({ currentTab }: { currentTab: (typeof TAB_CONFIG)[number] }
                 >
                   Delete
                 </button>
-              </div>
+              </div>}
             </li>
           ))}
         </ul>

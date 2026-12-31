@@ -149,3 +149,34 @@ it("clears stale metrics on access loss and cancels unfinished reads", async () 
   fireEvent.click(await screen.findByText("Cancel"));
   expect(fetchMock.mock.calls[3]![1].signal.aborted).toBe(true);
 });
+
+it("retries an interrupted flag assignment once per workspace and intent", async () => {
+  const { getCurrentWsId } = await import("@multica/core/platform");
+  const workspace = vi.spyOn(await import("@multica/core/platform"), "getCurrentWsId");
+  const keys: string[] = [];
+  const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+    if (init.method !== "POST") return Response.json({ records: [], tenantId: getCurrentWsId(), ...edge });
+    keys.push(new Headers(init.headers).get("Idempotency-Key")!);
+    if (keys.length === 1 || keys.length === 3) throw new Error("connection lost");
+    if (keys.length === 4) return Response.json({ error: { message: "revoked" } }, { status: 403 });
+    return Response.json({ record: { id: "assigned" } });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  render(<Batch5Workbench />);
+  fireEvent.click(screen.getByRole("button", { name: /R11-F25/i }));
+  const submit = async () => fireEvent.click(await screen.findByRole("button", { name: /Create R11-F25/i }));
+  await submit();
+  await screen.findByText("connection lost");
+  await submit();
+  await screen.findByText(/Created R11-F25 record assigned/);
+  await submit();
+  await screen.findByText("connection lost");
+  workspace.mockReturnValue("tenant-beta");
+  await submit();
+  await screen.findByText("revoked");
+  await submit();
+  await screen.findByText(/Created R11-F25 record assigned/);
+  expect(keys[0]).toMatch(/^ui-f25-/);
+  expect(keys[1]).toBe(keys[0]);
+  expect(new Set(keys).size).toBe(4);
+});

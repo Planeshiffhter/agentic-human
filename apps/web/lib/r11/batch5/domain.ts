@@ -113,11 +113,12 @@ export const F24CreateSchema = z.object({
   status: z.enum(["active", "queued", "rendered"]).default("rendered"),
 });
 
-export const F25CreateSchema = z.object({
+export const F25CreateSchema = z.strictObject({
+  algorithm: z.enum(["sha256", "murmur3"]).default("sha256"),
   flagKey: z.string().min(1).max(120),
   subjectKey: z.string().min(1).max(160),
   rolloutPercent: z.number().int().min(0).max(100).default(50),
-  variants: z.array(z.string().min(1).max(64)).min(2).max(10).default(["control", "treatment"]),
+  variants: z.array(z.string().min(1).max(64)).min(2).max(10).refine(values => new Set(values).size === values.length).default(["control", "treatment"]),
   status: z.enum(["active", "assigned", "disabled"]).default("assigned"),
 });
 
