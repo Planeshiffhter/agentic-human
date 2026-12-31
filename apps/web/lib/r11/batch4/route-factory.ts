@@ -1,5 +1,6 @@
 import { archiveHandlers } from "./archive-handlers";
 import { importerHandlers } from "./importer-handlers";
+import { sdkHandlers } from "./sdk-handlers";
 import { withR11Runtime } from "../runtime";
 import { randomUUID } from "node:crypto";
 import {
@@ -18,9 +19,7 @@ import {
   type Batch4ResilienceController,
   buildBatch4CloudEvent,
   buildBatch4SseStream,
-  buildFrozenSdkGrant,
   evaluateBillingEntitlement,
-  F16CreateSchema,
   F18CreateSchema,
   F20CreateSchema,
   sealVaultSecret,
@@ -50,43 +49,10 @@ function measureLatencyMs(startMs: number): number {
 function computeEnrichedPayload(
   feature: Batch4FeatureKey,
   rawBody: unknown,
-  tenantId: string,
   signingSecret: string
 ):
   | { readonly ok: true; readonly status: string; readonly payload: Record<string, unknown> }
   | { readonly ok: false; readonly statusCode: 400; readonly code: string; readonly message: string } {
-  if (feature === "f16") {
-    const parsed = F16CreateSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return {
-        ok: false,
-        statusCode: 400,
-        code: "VALIDATION_ERROR",
-        message: parsed.error.issues[0]?.message ?? "Invalid R11-F16 payload",
-      };
-    }
-    const grant = buildFrozenSdkGrant({
-      tenantId,
-      grantName: parsed.data.grantName,
-      sdkLanguage: parsed.data.sdkLanguage,
-      contractVersion: parsed.data.contractVersion,
-      scopes: parsed.data.scopes,
-    });
-    return {
-      ok: true,
-      status: parsed.data.status,
-      payload: {
-        grantName: parsed.data.grantName,
-        sdkLanguage: parsed.data.sdkLanguage,
-        contractVersion: parsed.data.contractVersion,
-        scopes: parsed.data.scopes,
-        keyPrefix: grant.keyPrefix,
-        lookupHash: grant.lookupHash,
-        schemaChecksum: grant.schemaChecksum,
-      },
-    };
-  }
-
   if (feature === "f18") {
     const parsed = F18CreateSchema.safeParse(rawBody);
     if (!parsed.success) {
@@ -155,6 +121,7 @@ function makeHandlers(feature: Batch4FeatureKey, depsOverride?: Batch4HandlerDep
 
   if(feature==="f17")return archiveHandlers(getDeps);
   if(feature==="f19")return importerHandlers(getDeps);
+  if(feature==="f16")return sdkHandlers(getDeps);
 
   async function GET(request: Request): Promise<Response> {
     const startMs = performance.now();
@@ -251,7 +218,7 @@ function makeHandlers(feature: Batch4FeatureKey, depsOverride?: Batch4HandlerDep
       );
     }
 
-    const computed = computeEnrichedPayload(feature, rawBody, tenantId, deps.signingSecret);
+    const computed = computeEnrichedPayload(feature, rawBody, deps.signingSecret);
     if (!computed.ok) {
       return createNoStoreJsonResponse(
         { error: { code: computed.code, message: computed.message } },

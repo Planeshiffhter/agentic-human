@@ -58,7 +58,7 @@ function createTestEnv() {
         seq += 1;
         const now = new Date().toISOString();
         const created = {
-          id: (table.endsWith("_f17") || table.endsWith("_f19")) ? crypto.randomUUID() : `b4-rec-${seq}`,
+          id: (table.endsWith("_f16") || table.endsWith("_f17") || table.endsWith("_f19")) ? crypto.randomUUID() : `b4-rec-${seq}`,
           tenant_id: String(params[0]),
           idempotency_key: String(params[1]),
           status: String(params[2]),
@@ -158,6 +158,32 @@ describe("Batch 4 Production Routes (R11-F16 through R11-F20)", () => {
     expect(viewerPost.status).toBe(403);
   });
 
+  it("authenticates an SDK key once, enforces scopes and irreversibly revokes the grant",async()=>{
+    const env=createTestEnv();
+    const h=createBatch4RouteHandlers("f16",env);
+    const url="https://app.example.test/api/v2/r11/sdk-v1";
+    const headers={Authorization:"Bearer "+ADMIN_API_KEY,"idempotency-key":"one"};
+    const body={sdkLanguage:"typescript",grantName:"docs",scopes:["issues:read"]};
+    const submit=(data:unknown=body)=>h.POST(new Request(url,{method:"POST",headers,body:JSON.stringify(data)}));
+    const {sdkKey,record}=await (await submit()).json();
+    expect(sdkKey).toMatch(/^r11_v1_/);
+    expect(record.payload.lookupHash).toBeUndefined();
+    expect((await (await submit()).json()).sdkKey).toBeUndefined();
+    expect((await submit({...body,grantName:"changed"})).status).toBe(409);
+    expect((await submit({...body,scopes:["*"]})).status).toBe(400);
+    const verify=(scope:string,key=sdkKey)=>h.GET(new Request(url+"?grant="+record.id+"&scope="+scope,{headers:{...headers,"x-sdk-key":key}}));
+    expect((await verify("issues:read")).status).toBe(200);
+    expect((await verify("issues:write")).status).toBe(403);
+    expect((await verify("issues:read","invalid")).status).toBe(403);
+    expect(await (await h.GET(new Request(url,{headers}))).text()).not.toContain(sdkKey);
+    const revoke=()=>h.PATCH(new Request(url,{method:"PATCH",headers,body:JSON.stringify({schemaVersion:1,id:record.id,expectedVersion:1,action:"revoke"})}));
+    expect((await revoke()).status).toBe(200);
+    expect((await revoke()).status).toBe(409);
+    expect((await verify("issues:read")).status).toBe(403);
+    expect((await submit()).status).toBe(409);
+    expect(env.ledger).toHaveLength(1);
+  });
+
   it("issues hashed frozen v1.0 SDK grants for R11-F16 and plans deterministic partitions for R11-F17", async () => {
     const env = createTestEnv();
     const f16 = createBatch4RouteHandlers("f16", env);
@@ -184,7 +210,7 @@ describe("Batch 4 Production Routes (R11-F16 through R11-F20)", () => {
       record: { payload: { lookupHash: string; schemaChecksum: string } };
       cloudEvent: { type: string };
     };
-    expect(grantBody.record.payload.lookupHash).toHaveLength(64);
+    expect(grantBody.record.payload.lookupHash).toBeUndefined();
     expect(grantBody.record.payload.schemaChecksum).toHaveLength(64);
     expect(grantBody.cloudEvent.type).toBe(
       "com.kestrel.r11.frozen_v1_0_openapi_grpc_typed_client_sdks.v1"

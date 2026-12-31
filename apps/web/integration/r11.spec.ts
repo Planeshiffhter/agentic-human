@@ -23,6 +23,8 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { createBatch1RouteHandlers } from "../lib/r11/batch1/route-factory";
 import { createBatch2RouteHandlers } from "../lib/r11/batch2/route-factory";
 import { createBatch3RouteHandlers } from "../lib/r11/batch3/route-factory";
+import * as sdk from "../app/api/v2/r11/sdk-v1/route";
+import * as sdkAlias from "../app/api/v2/agentic_human/frozen-v1-0-openapi-grpc-typed-client-sdks/route";
 import { createBatch4RouteHandlers } from "../lib/r11/batch4/route-factory";
 import * as edge from "../app/api/v2/r11/edge-perf/route";
 import * as edgeAlias from "../app/api/v2/agentic_human/edge-caching-streaming-latency-optimization/route";
@@ -347,6 +349,45 @@ it("checks Repository evaluation on both routes and rolls back disputed receipts
   try { expect((await primary.POST(send())).status).toBe(403); }
   finally { await owner.query("UPDATE member SET role='owner' WHERE workspace_id=$1", [a]); }
 });
+
+it("limits artifact checks to one active grant, workspace and scope with one billable creation",async()=>{
+ const data={grantName:"release",sdkLanguage:"go",scopes:["issues:read"]};
+ const send=(key:string)=>request("POST",data,a,key);
+ const replies=await Promise.all([sdk.POST(send("grant")),sdkAlias.POST(send("grant"))]);
+ expect(replies.map(r=>r.status).sort()).toEqual([200,201]);
+ const {record,sdkKey}=await replies.find(r=>r.status===201)!.json();
+ expect(sdkKey).toMatch(/^r11_v1_/);
+ expect(await replies.find(r=>r.status===200)!.text()).not.toContain(sdkKey);
+ const verify=(tenant=a,scope="issues:read",key=sdkKey)=>{
+   const req=new Request("https://app.example.test/api/v2/r11/sdk-v1?grant="+record.id+"&scope="+scope,{headers:request("GET",undefined,tenant).headers});
+   req.headers.set("x-sdk-key",key);return sdkAlias.GET(req);
+ };
+ expect((await verify(b)).status).toBe(403);
+ expect((await verify(a,"issues:write")).status).toBe(403);
+ expect((await verify(a,"issues:read","r11_v1_"+"a".repeat(64))).status).toBe(403);
+ expect((await verify()).status).toBe(200);
+ const samples:number[]=[];
+ for(let i=0;i<24;i++){
+  const begin=performance.now();
+  const res=await verify();
+  samples.push(performance.now()-begin);
+  expect(res.status).toBe(200);
+ }
+ console.info("SDK scoped validation P95 ms",samples.sort((x,y)=>x-y)[22]);
+ const saved=(await owner.query("SELECT payload_json FROM agentic_human_api_key_grants_f16 WHERE tenant_id=$1",[a])).rows;
+ expect(JSON.stringify(saved)).not.toContain(sdkKey);
+ expect(saved[0].payload_json.lookupHash).toBe(sha256Hex(sdkKey));
+ const revoke={schemaVersion:1,id:record.id,expectedVersion:1,action:"revoke"};
+ expect((await sdk.PATCH(request("PATCH",revoke,b))).status).toBe(404);
+ expect((await sdkAlias.PATCH(request("PATCH",revoke))).status).toBe(200);
+ expect((await sdk.DELETE(request("DELETE",revoke))).status).toBe(409);
+ expect((await verify()).status).toBe(403);
+ await owner.query("REVOKE INSERT ON agentic_human_batch4_usage_ledger FROM "+role);
+ try{expect((await sdk.POST(send("rollback"))).status).toBe(503)}
+ finally{await owner.query("GRANT INSERT ON agentic_human_batch4_usage_ledger TO "+role)}
+ expect((await owner.query("SELECT count(*)::int n FROM agentic_human_api_key_grants_f16 WHERE tenant_id=$1",[a])).rows[0].n).toBe(1);
+ expect((await owner.query("SELECT sum(units_consumed)::int units FROM agentic_human_batch4_usage_ledger WHERE tenant_id=$1 AND feature_id='R11-F16'",[a])).rows[0].units).toBe(1);
+},15000);
 
 it("binds finite proofs to workspaces, rolls back failed accounting and protects the persisted verdict", async () => {
   const contract = {

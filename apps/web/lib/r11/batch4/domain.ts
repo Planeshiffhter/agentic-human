@@ -1,3 +1,4 @@
+import manifest from "./sdk/manifest.json";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
@@ -65,12 +66,12 @@ export const BATCH4_FEATURES: Readonly<Record<Batch4FeatureKey, Batch4FeatureMet
   },
 };
 
-export const F16CreateSchema = z.object({
-  sdkLanguage: z.enum(["typescript", "go", "python", "rust"]).default("typescript"),
-  contractVersion: z.literal("v1.0").default("v1.0"),
-  scopes: z.array(z.string().min(1).max(64)).min(1).max(20),
-  grantName: z.string().min(1).max(160),
-  status: z.enum(["active", "frozen", "revoked"]).default("frozen"),
+export const F16CreateSchema = z.strictObject({
+  sdkLanguage:z.enum(["typescript","go"]).default("typescript"),
+  contractVersion:z.literal("v1.0").default("v1.0"),
+  scopes:z.array(z.enum(["issues:read","issues:write","comments:read","comments:write","tasks:read","read","write"])).min(1).max(7),
+  grantName:z.string().trim().min(1).max(160),
+  status:z.literal("frozen").default("frozen")
 });
 
 export const F17CreateSchema = z.strictObject({
@@ -136,32 +137,13 @@ export const Batch4DeleteSchema = z.object({
   id: z.string().min(1).max(128),
 });
 
-/**
- * R11-F16: Generate frozen v1.0 contract checksum + non-reversible key lookup hash.
- */
-export function buildFrozenSdkGrant(input: {
-  readonly tenantId: string;
-  readonly grantName: string;
-  readonly sdkLanguage: string;
-  readonly contractVersion: string;
-  readonly scopes: readonly string[];
-}): {
-  readonly keyPrefix: string;
-  readonly lookupHash: string;
-  readonly schemaChecksum: string;
-} {
-  const rawMaterial = `r11_v1_${randomUUID().replace(/-/g, "")}`;
-  return {
-    keyPrefix: rawMaterial.slice(0, 12),
-    lookupHash: sha256Hex(rawMaterial),
-    schemaChecksum: canonicalChecksum({
-      contract: input.contractVersion,
-      sdkLanguage: input.sdkLanguage,
-      scopes: [...input.scopes].sort(),
-      tenantId: input.tenantId,
-      grantName: input.grantName,
-    }),
-  };
+// A grant binds a workspace to immutable artifacts. The secret is returned
+// only at creation. Never put it into the record, event, URL or log.
+export function buildFrozenSdkGrant(input:z.infer<typeof F16CreateSchema>){
+ const key="r11_v1_"+randomUUID().replaceAll("-","")+randomUUID().replaceAll("-","");
+ const scopes=Array.from(new Set(manifest.operations.filter(op=>input.scopes.some(scope=>op.scope===scope||op.scope.endsWith(":"+scope))).map(op=>op.scope))).sort();
+ return {key,payload:{grantName:input.grantName,sdkLanguage:input.sdkLanguage,contractVersion:input.contractVersion,scopes,
+   schemaChecksum:manifest.schemaChecksum, sdkChecksum:manifest.clients[input.sdkLanguage], keyPrefix:key.slice(0,15),lookupHash:sha256Hex(key)}};
 }
 
 /** R11-F17. Compatibility names refer to the workspace activity log.
