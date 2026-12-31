@@ -1,4 +1,6 @@
 import { pairSession } from "./pair-session";
+import { rebacHandlers } from "./rebac-handlers";
+import type { CheckPermission } from "./r22-client";
 import { withR11Runtime } from "../runtime";
 import { randomUUID } from "node:crypto";
 import {
@@ -23,20 +25,18 @@ import {
   buildBatch2SseStream,
   computeDeterministicBackoffMs,
   computeReciprocalRankFusion,
-  evaluateRebacAuthorization,
   F06CreateSchema,
   F07CreateSchema,
-  F09CreateSchema,
   F10CreateSchema,
   scanAndRedactDlp,
   sealVoiceSessionToken,
   selectParetoRoute,
-  signRebacOutboxReplay,
   validateIsolateCapabilities,
 } from "./domain";
 import { PgBatch2Repository, type Batch2FeatureKey } from "./repository";
 
 export interface Batch2HandlerDeps {
+  readonly checkPermission?: CheckPermission;
   readonly repo: PgBatch2Repository;
   readonly authLookup: AuthLookupPort;
   readonly signingSecret: string;
@@ -160,44 +160,6 @@ function computeEnrichedPayload(
     };
   }
 
-  if (feature === "f09") {
-    const parsed = F09CreateSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return {
-        ok: false,
-        statusCode: 400,
-        code: "VALIDATION_ERROR",
-        message: parsed.error.issues[0]?.message ?? "Invalid R11-F09 payload",
-      };
-    }
-    const rebac = evaluateRebacAuthorization(
-      parsed.data.subject,
-      parsed.data.relation,
-      parsed.data.object,
-      parsed.data.tuples
-    );
-    const outboxEventId = parsed.data.outboxEventId ?? randomUUID();
-    const outboxSignature = signRebacOutboxReplay(
-      tenantId,
-      outboxEventId,
-      rebac.allowed,
-      signingSecret
-    );
-    return {
-      ok: true,
-      status: rebac.allowed ? "verified" : "blocked",
-      payload: {
-        subject: parsed.data.subject,
-        relation: parsed.data.relation,
-        object: parsed.data.object,
-        allowed: rebac.allowed,
-        hops: rebac.hops,
-        outboxEventId,
-        outboxSignature,
-      },
-    };
-  }
-
   const parsed = F10CreateSchema.safeParse(rawBody);
   if (!parsed.success) {
     return {
@@ -257,6 +219,7 @@ function makeHandlers(feature: Batch2FeatureKey, depsOverride?: Batch2HandlerDep
     return resolveDefaultDeps();
   }
 
+  if (feature === "f09") return rebacHandlers(getDeps);
   const denied = (status: number, code: string) =>
     createNoStoreJsonResponse({ error: { code, message: "Workspace operation refused" } }, status);
 
