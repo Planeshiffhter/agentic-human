@@ -155,7 +155,7 @@ describe("Batch 5 Production Routes (R11-F21 through R11-F25)", () => {
     expect(viewerPost.status).toBe(403);
   });
 
-  it("computes >=40% latency reduction SLA for R11-F21 and merges CRDT clocks for R11-F22", async () => {
+  it("computes >=40% latency reduction SLA for R11-F21 and refuses client-authored CRDT clocks for R11-F22", async () => {
     const env = createTestEnv();
     const f21 = createBatch5RouteHandlers("f21", env);
     const f22 = createBatch5RouteHandlers("f22", env);
@@ -199,12 +199,8 @@ describe("Batch 5 Production Routes (R11-F21 through R11-F25)", () => {
         }),
       })
     );
-    expect(crdtRes.status).toBe(201);
-    const crdtBody = (await crdtRes.json()) as {
-      record: { payload: { mergedClock: Record<string, number>; snapshotDigest: string } };
-    };
-    expect(crdtBody.record.payload.mergedClock).toEqual({ a: 3, b: 5, c: 1 });
-    expect(crdtBody.record.payload.snapshotDigest).toHaveLength(64);
+    expect(crdtRes.status).toBe(400);
+    expect(env.ledger).toHaveLength(1);
   });
 
   it("mints signed BI embed tokens for R11-F23 and HTML-escapes report AST for R11-F24", async () => {

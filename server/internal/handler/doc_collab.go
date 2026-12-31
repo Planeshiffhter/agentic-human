@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
@@ -174,11 +175,12 @@ type DocTaskActor struct {
 }
 
 type DocCollabTicketResponse struct {
-	TaskActor *DocTaskActor `json:"taskActor,omitempty"`
-	Enabled   bool          `json:"enabled"`
-	Token     string        `json:"token,omitempty"`
-	Document  string        `json:"document,omitempty"`
-	ExpiresAt string        `json:"expires_at,omitempty"`
+	ACLRevision string        `json:"aclRevision,omitempty"`
+	TaskActor   *DocTaskActor `json:"taskActor,omitempty"`
+	Enabled     bool          `json:"enabled"`
+	Token       string        `json:"token,omitempty"`
+	Document    string        `json:"document,omitempty"`
+	ExpiresAt   string        `json:"expires_at,omitempty"`
 	// State is the base64 Yjs state saved with the doc's current revision.
 	// Omitted when there is none the live session would load as it is.
 	State string `json:"state,omitempty"`
@@ -208,6 +210,25 @@ func (h *Handler) CreateDocCollabTicket(w http.ResponseWriter, r *http.Request) 
 	if r.Body != nil {
 		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&req)
 	}
+	memberUser, ok := parseUUIDOrBadRequest(w, userID, "user id")
+	if !ok {
+		return
+	}
+	// Compare two fresh tickets across autosave. The membership row version
+	// changes even if the previous role is restored. Doc edits do not change it.
+	var membership, role, version string
+	err := h.DB.QueryRow(r.Context(), `SELECT id::text, role, xmin::text FROM member
+		WHERE workspace_id = $1 AND user_id = $2 AND role IN ('owner', 'admin', 'member', 'guest')`,
+		wsUUID, memberUser).Scan(&membership, &role, &version)
+	if err != nil {
+		if isNotFound(err) {
+			writeError(w, http.StatusForbidden, "workspace membership required")
+		} else {
+			writeError(w, http.StatusServiceUnavailable, "could not confirm document access")
+		}
+		return
+	}
+	acl := sha256.Sum256([]byte(strings.Join([]string{workspaceID, uuidToString(doc.ID), userID, membership, role, version}, "/")))
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
 	expires := time.Now().Add(docCollabTicketTTL)
 	document := collab.DocumentName(uuidToString(doc.ID))
@@ -218,7 +239,8 @@ func (h *Handler) CreateDocCollabTicket(w http.ResponseWriter, r *http.Request) 
 		ExpiresAt:   expires,
 	})
 	resp := DocCollabTicketResponse{
-		Enabled: true, Token: token, Document: document, ExpiresAt: expires.UTC().Format(time.RFC3339),
+		ACLRevision: base64.RawURLEncoding.EncodeToString(acl[:]),
+		Enabled:     true, Token: token, Document: document, ExpiresAt: expires.UTC().Format(time.RFC3339),
 	}
 	// Only Auth middleware can set this after it validates a task credential.
 	// The web presence endpoint uses the sponsoring membership for RLS but

@@ -62,6 +62,22 @@ export class PgBatch5Repository {
     return FEATURE_TABLES[feature];
   }
 
+  async roomSnapshots(tenantId: string, roomId: string, id?: string) {
+    const result = await this.db.query<RawBatch5Row>(
+      `SELECT id, tenant_id, idempotency_key, status, payload_json, audit_checksum, version, created_at, updated_at
+         FROM agentic_human_collab_crdt_snapshots_f22
+        WHERE tenant_id = $1 AND payload_json->>'roomId' = $2
+          AND status IN ('saved', 'archived') AND ($3::uuid IS NULL OR id = $3)
+        ORDER BY created_at DESC, id LIMIT 50`,
+      [tenantId, roomId, id ?? null]
+    );
+    return result.rows.map(mapRow);
+  }
+
+  async notifyRoom(channel: string) {
+    await this.db.query("SELECT pg_notify('r11_rooms', $1)", [channel]);
+  }
+
   async listByTenant(feature: Batch5FeatureKey, tenantId: string): Promise<readonly Batch5Record[]> {
     const table = this.tableFor(feature);
     const res = await this.db.query<RawBatch5Row>(

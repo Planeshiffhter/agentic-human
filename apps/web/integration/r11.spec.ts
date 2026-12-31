@@ -1357,6 +1357,139 @@ it("requires a fresh document ticket, deduplicates checkpoints and hides private
   }
 });
 
+it("authorizes F22 room snapshots on both URLs and commits one charge with the proof", async () => {
+  let aclRevision = 1;
+  let omitRevision = false;
+  let unversionedTickets = 0;
+  let rotateAccess = false;
+  const primary = await import("../app/api/v2/r11/crdt-multiplayer/route");
+  const alias = await import("../app/api/v2/agentic_human/r11-crdt-multiplayer-co-editing-presence/route");
+  const roomId = randomUUID();
+  const other = randomUUID();
+  const document = "doc:" + roomId;
+  const input = { schemaVersion: 1, roomId };
+  const send = (method: string, body?: object, workspace = a, key = "save") =>
+    new Request("https://app.example.test/?roomId=" + roomId, {
+      method, headers: { "x-workspace-id": workspace, "idempotency-key": key, "x-csrf-token": "proof",
+        cookie: "multica_auth=session; unrelated=private" },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  let allowed = true;
+  let writes = 0;
+  let mode = "ok";
+  const table = "agentic_human_batch5_usage_ledger";
+  const count = async () => (await owner.query(
+    "SELECT count(*)::int AS n FROM agentic_human_batch5_usage_ledger WHERE tenant_id=$1 AND feature_id='R11-F22' AND operation='POST'", [a]
+  )).rows[0].n;
+  vi.stubEnv("REMOTE_API_URL", "https://go.example.test");
+  vi.stubEnv("R11_COLLAB_ORIGIN", "https://collab.example.test");
+  const network = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, options) => {
+    const headers = new Headers(options?.headers);
+    expect(options?.redirect).toBe("error");
+    if (String(url) === "https://go.example.test/api/me") return Response.json({ id: user });
+    for (const id of [roomId, other]) {
+      if (String(url) !== "https://go.example.test/api/docs/" + id + "/collab-ticket") continue;
+      expect(headers.get("cookie")).toBe("multica_auth=session");
+      expect(headers.get("x-csrf-token")).toBe("proof");
+      if (!allowed || headers.get("x-workspace-id") !== a) return new Response(null, { status: 403 });
+      if (omitRevision) unversionedTickets++;
+      return Response.json({ enabled: true, token: "temporary", aclRevision: omitRevision ? undefined : aclRevision, document: "doc:" + id });
+    }
+    expect(String(url)).toBe("https://collab.example.test/internal/checkpoint");
+    expect(headers.has("cookie")).toBe(false);
+    expect(headers.has("x-csrf-token")).toBe(false);
+    expect(headers.get("authorization")).toBe("Bearer temporary");
+    expect(headers.get("x-document")).toBe(document);
+    writes++;
+    if (mode === "offline") return new Response(null, { status: 503 });
+    if (rotateAccess) aclRevision++;
+    if (mode === "revoked") allowed = false;
+    if (mode === "busy") return new Response(null, { status: 409 });
+    return Response.json({ document: mode === "wrong" ? "doc:" + other : document,
+      revision: 7, bytes: 82, stateSha256: "a".repeat(64), stateVectorHex: "010203" });
+  });
+  try {
+    const missing = send("GET");
+    missing.headers.delete("x-csrf-token");
+    expect((await primary.GET(missing)).status).toBe(403);
+    expect((await primary.POST(send("POST", { ...input, localClock: {} }))).status).toBe(400);
+    expect((await primary.POST(send("POST", input, b))).status).toBe(403);
+    const stream = send("GET");
+    stream.headers.set("accept", "text/event-stream");
+    const reader = (await primary.GET(stream)).body!.getReader();
+    const decode = async () => new TextDecoder().decode((await reader.read()).value);
+    expect(await decode()).toContain('"items":[]');
+    const pair = await Promise.all([primary.POST(send("POST", input)), alias.POST(send("POST", input))]);
+    expect(pair.map(r => r.status).sort()).toEqual([200, 201]);
+    expect(await decode()).toContain("event: refresh");
+    expect((await reader.read()).done).toBe(true);
+    expect(writes).toBe(1);
+    expect(await count()).toBe(1);
+    const listing = await (await alias.GET(send("GET"))).json();
+    expect(listing.records).toHaveLength(1);
+    const { id } = listing.records[0];
+    expect(listing.records[0].payload).toMatchObject({ revision: 7, stateVectorHex: "010203", document });
+    expect(JSON.stringify(listing)).not.toMatch(/temporary|idempotencyKey|activeEditors/);
+    expect((await alias.POST(send("POST", { ...input, roomId: other }))).status).toBe(409);
+    const update = { ...input, id, expectedVersion: 1, status: "archived" };
+    expect((await alias.PATCH(send("PATCH", { ...update, roomId: other }))).status).toBe(404);
+    expect((await primary.PATCH(send("PATCH", { ...update, payloadPatch: {} }))).status).toBe(400);
+    expect((await alias.PATCH(send("PATCH", update))).status).toBe(200);
+    expect((await primary.PATCH(send("PATCH", update))).status).toBe(409);
+    const retry = () => send("POST", input, a, "retry");
+    mode = "offline";
+    const degraded = await alias.POST(retry());
+    expect(degraded.status).toBe(503);
+    expect(await degraded.json()).toMatchObject({ lastVerified: { id }, error: { degraded_fallback_used: true } });
+    expect(writes).toBe(5);
+    mode = "wrong";
+    expect((await primary.POST(retry())).status).toBe(503);
+    mode = "busy";
+    expect((await alias.POST(retry())).status).toBe(409);
+    mode = "ok";
+    omitRevision = true;
+    const previousWrites = writes;
+    const missingRevision = await alias.POST(retry());
+    expect(missingRevision.status).toBe(503);
+    // The shared runtime masks upstream errors without a retry-after header.
+    expect(await missingRevision.json()).toMatchObject({ error: { code: "SERVICE_UNAVAILABLE" } });
+    expect(unversionedTickets).toBe(1);
+    expect(writes).toBe(previousWrites);
+    expect(await count()).toBe(1);
+    omitRevision = false;
+    rotateAccess = true;
+    const changed = await primary.POST(retry());
+    expect(changed.status).toBe(409);
+    expect(await changed.json()).toMatchObject({ error: { code: "DOCUMENT_ACCESS_CHANGED" } });
+    expect(await count()).toBe(1);
+    rotateAccess = false;
+    mode = "revoked";
+    expect((await primary.POST(retry())).status).toBe(403);
+    expect((await primary.GET(send("GET"))).status).toBe(403);
+    expect((await alias.POST(send("POST", input))).status).toBe(403);
+    allowed = true;
+    mode = "ok";
+    await owner.query(`REVOKE INSERT ON ${table} FROM ${role}`);
+    try {
+      expect((await primary.POST(retry())).status).toBe(503);
+    } finally {
+      await owner.query(`GRANT INSERT ON ${table} TO ${role}`);
+    }
+    expect(await count()).toBe(1);
+    expect((await (await alias.GET(send("GET"))).json()).records).toHaveLength(1);
+    expect((await alias.POST(retry())).status).toBe(201);
+    expect(await count()).toBe(2);
+    expect((await primary.DELETE(send("DELETE", { ...input, id, expectedVersion: 1 }))).status).toBe(409);
+    expect((await alias.DELETE(send("DELETE", { ...input, id, expectedVersion: 2 }))).status).toBe(200);
+    expect((await primary.POST(send("POST", input))).status).toBe(409);
+    expect((await (await primary.GET(send("GET"))).json()).records).toHaveLength(1);
+  } finally {
+    network.mockRestore();
+    vi.stubEnv("REMOTE_API_URL", "");
+    vi.stubEnv("R11_COLLAB_ORIGIN", "");
+  }
+});
+
 it("isolates encrypted pair signals, rolls back a failed answer and ends on membership loss", async () => {
   const main = await import("../app/api/v2/r11/voice-pair-mode/route");
   const alias = await import("../app/api/v2/agentic_human/voice-screen-share-pair-mode/route");

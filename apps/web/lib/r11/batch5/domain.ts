@@ -82,12 +82,9 @@ export const EdgeDeleteSchema = z.strictObject({
   expectedVersion: z.number().int().positive(),
 });
 
-export const F22CreateSchema = z.object({
-  documentId: z.string().min(1).max(160),
-  localClock: z.record(z.string(), z.number().int().min(0)),
-  remoteClock: z.record(z.string(), z.number().int().min(0)),
-  activeEditors: z.number().int().min(1).max(1000).default(1),
-  status: z.enum(["active", "synced", "degraded"]).default("synced"),
+export const F22CreateSchema = z.strictObject({
+  schemaVersion: z.literal(1),
+  roomId: z.uuid(),
 });
 
 export const F23CreateSchema = z.object({
@@ -178,7 +175,7 @@ export function mergeCrdtStateVectors(
   readonly mergedClock: Record<string, number>;
   readonly snapshotDigest: string;
 } {
-  const mergedClock: Record<string, number> = { ...localClock };
+  const mergedClock: Record<string, number> = Object.assign(Object.create(null), localClock);
   for (const [nodeId, seq] of Object.entries(remoteClock)) {
     mergedClock[nodeId] = Math.max(mergedClock[nodeId] ?? 0, seq);
   }

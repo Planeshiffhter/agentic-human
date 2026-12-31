@@ -196,6 +196,10 @@ func TestCollabTicketCarriesTheStateSavedWithTheCurrentRevision(t *testing.T) {
 	if got := ticket(map[string]any{"state": true}); got.State != "" {
 		t.Fatalf("a doc never opened live has no state: %+v", got)
 	}
+	firstACL := ticket(nil).ACLRevision
+	if firstACL == "" || ticket(nil).ACLRevision != firstACL {
+		t.Fatal("unchanged access must have a stable revision")
+	}
 
 	state := base64.StdEncoding.EncodeToString([]byte{7, 8, 9})
 	testutil.Call(t, testHandler.StoreCollabDoc, withURLParam(newRequest("POST", "/internal/collab/docs/"+doc.ID+"/store", map[string]any{
@@ -212,6 +216,16 @@ func TestCollabTicketCarriesTheStateSavedWithTheCurrentRevision(t *testing.T) {
 	testutil.Call(t, testHandler.UpdateDoc, withURLParam(newRequest("PATCH", "/api/docs/"+doc.ID, map[string]any{"base_revision": 1, "content": "Direct"}), "id", doc.ID)).Want(http.StatusOK)
 	if got := ticket(map[string]any{"state": true}); got.State != "" {
 		t.Fatalf("a state behind the doc must not be sent: %+v", got)
+	}
+	if ticket(nil).ACLRevision != firstACL {
+		t.Fatal("a content edit must not invalidate access")
+	}
+	// Rewrite the same role to simulate the end of a revoke/restore cycle.
+	if _, err := testHandler.DB.Exec(t.Context(), "UPDATE member SET role=role WHERE workspace_id=$1 AND user_id=$2", parseUUID(testWorkspaceID), parseUUID(testUserID)); err != nil {
+		t.Fatal(err)
+	}
+	if next := ticket(nil).ACLRevision; next == "" || next == firstACL {
+		t.Fatal("restored membership must invalidate older autosaves")
 	}
 }
 

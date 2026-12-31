@@ -2,6 +2,7 @@
 
 import { UnavailableBatch, useInstalledTabs } from "./installed-tabs";
 
+import { Multiplayer } from "./multiplayer";
 import { EdgePanel } from "./edge-panel";
 import { workspaceRequest } from "./workspace-request";
 
@@ -50,13 +51,7 @@ const TAB_CONFIG: readonly {
     featureId: "R11-F22",
     label: "CRDT Multiplayer",
     endpoint: "/api/v2/r11/crdt-multiplayer",
-    sampleLabel: "spec-doc-01",
-    buildSampleBody: (label) => ({
-      documentId: label,
-      localClock: { "node-a": 4, "node-b": 2 },
-      remoteClock: { "node-a": 3, "node-b": 7 },
-      activeEditors: 5,
-    }),
+    sampleLabel: "",
   },
   {
     key: "f23",
@@ -132,6 +127,8 @@ function InstalledWorkbench({ tabs, initial }: {
       </nav>
       {currentTab.key === "f21" ? (
         <EdgePanel endpoint={currentTab.endpoint} />
+      ) : currentTab.key === "f22" ? (
+        <Multiplayer endpoint={currentTab.endpoint} />
       ) : (
         <RecordPanel key={currentTab.key} currentTab={currentTab} />
       )}
