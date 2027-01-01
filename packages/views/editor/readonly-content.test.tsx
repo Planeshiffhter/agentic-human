@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
@@ -421,6 +421,40 @@ describe("ReadonlyContent code styling", () => {
     const blockCode = container.querySelector("pre code");
     expect(blockCode?.textContent?.trim()).toBe(token);
     expect(blockCode?.querySelector("span")).toBeNull();
+  });
+
+  it("restarts copy feedback on repeat and cancels it on unmount", async () => {
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: vi.fn().mockResolvedValue(undefined) },
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { getByRole, unmount } = render(
+        <ReadonlyContent content={["```", "example", "```"].join("\n")} />,
+      );
+      const button = getByRole("button", { name: "Copy code" });
+      const copy = () => act(async () => {
+        fireEvent.click(button);
+      });
+      const icon = button.querySelector('[data-slot="copy-check-icon"]');
+      await copy();
+      expect(icon).toHaveAttribute("data-copied");
+      act(() => { vi.advanceTimersByTime(1500); });
+      await copy();
+      act(() => { vi.advanceTimersByTime(500); });
+      expect(icon).toHaveAttribute("data-copied");
+      act(() => { vi.advanceTimersByTime(1500); });
+      expect(icon).not.toHaveAttribute("data-copied");
+      await copy();
+      unmount();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+      if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    }
   });
 
   it("copies the whole fenced code block from the readonly toolbar", async () => {
