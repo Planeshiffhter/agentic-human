@@ -124,15 +124,17 @@ export function CodeBlockShell({
   children: ReactNode;
 }) {
   const { t } = useT("editor");
-  const [copied, setCopied] = useState(false);
+  const [copyCount, setCopyCount] = useState(0);
+  useEffect(() => {
+    if (!copyCount) return;
+    const timer = setTimeout(() => setCopyCount(0), 2000);
+    return () => clearTimeout(timer);
+  }, [copyCount]);
   const copyLabel = t(($) => $.code_block.copy_code) || "Copy code";
 
   const handleCopy = async () => {
     if (!code) return;
-    if (await copyText(code)) {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    }
+    if (await copyText(code)) setCopyCount((count) => count + 1);
   };
 
   return (
@@ -152,7 +154,7 @@ export function CodeBlockShell({
               className="flex h-6 w-6 items-center justify-center rounded-xs text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
               aria-label={copyLabel}
             >
-              <CopyCheckIcon copied={copied} />
+              <CopyCheckIcon copied={copyCount > 0} />
             </button>
           }
         />

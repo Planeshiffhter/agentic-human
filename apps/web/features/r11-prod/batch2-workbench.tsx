@@ -5,6 +5,7 @@ import { UnavailableBatch, useInstalledTabs } from "./installed-tabs";
 
 import { PairRoom } from "./pair-room";
 import { IsolationPanel } from "./isolation-panel";
+import { HandoffForm } from "./handoff-form";
 import { workspaceRequest } from "./workspace-request";
 
 import { useCallback, useEffect, useState } from "react";
@@ -306,6 +307,8 @@ function InstalledWorkbench({ tabs, initial }: {
       </nav>
 
       {activeTab === "f07" ? <PairRoom endpoint={currentTab.endpoint} /> : currentTab.key === "f08" ? <IsolationPanel endpoint={currentTab.endpoint} /> : currentTab.key === "f09" ? <RebacPanel endpoint={currentTab.endpoint} /> : <>
+      {activeTab === "f06" && <HandoffForm endpoint={currentTab.endpoint} refresh={loadRecords} />}
+
       <div className="flex flex-wrap items-center gap-2 rounded-lg border p-3">
         <label htmlFor="batch2-label-input" className="sr-only">
           Record label or prompt
@@ -367,7 +370,9 @@ function InstalledWorkbench({ tabs, initial }: {
                   Status: {rec.status} | v{rec.version} | Checksum: {rec.auditChecksum.slice(0, 12)}
                 </span>
               </div>
-              <div className="flex items-center gap-2">
+              {activeTab === "f06" && rec.idempotencyKey.startsWith("handoff/") ? (
+                <span>{rec.status === "delivered" ? "Verified delivery" : "Retry with the same input to resume"}</span>
+              ) : <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => void handleTransitionStatus(rec)}
@@ -382,7 +387,7 @@ function InstalledWorkbench({ tabs, initial }: {
                 >
                   Delete
                 </button>
-              </div>
+              </div>}
             </li>
           ))}
         </ul>

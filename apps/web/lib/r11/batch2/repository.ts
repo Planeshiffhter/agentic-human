@@ -104,6 +104,15 @@ export class PgBatch2Repository {
     return row ? mapRow(row) : null;
   }
 
+  async lockHandoff(tenantId: string, key: string) {
+    const result = await this.db.query<RawBatch2Row>(
+      `SELECT id, tenant_id, idempotency_key, status, payload_json, audit_checksum, version, created_at, updated_at
+         FROM agentic_human_core_f06_state_f06
+        WHERE tenant_id = $1 AND idempotency_key = $2 FOR UPDATE`, [tenantId, key]
+    );
+    return result.rows[0] ? mapRow(result.rows[0]) : null;
+  }
+
   async create(
     feature: Batch2FeatureKey,
     input: {
@@ -154,6 +163,7 @@ export class PgBatch2Repository {
       readonly expectedVersion: number;
       readonly status: string;
       readonly payloadPatch: Record<string, unknown>;
+      readonly confirmHandoff?: boolean;
     }
   ): Promise<
     | { readonly ok: true; readonly record: Batch2Record }
@@ -172,6 +182,9 @@ export class PgBatch2Repository {
       return { ok: false, reason: "not_found" };
     }
     const mapped = mapRow(current);
+    if (feature === "f06" && mapped.idempotencyKey.startsWith("handoff/") !== Boolean(input.confirmHandoff)) {
+      return { ok: false, reason: "version_conflict" };
+    }
     if (mapped.version !== input.expectedVersion) {
       return { ok: false, reason: "version_conflict" };
     }
@@ -221,7 +234,7 @@ export class PgBatch2Repository {
     const table = this.tableFor(feature);
     const res = await this.db.query<{ id: string }>(
       `DELETE FROM ${table}
-        WHERE tenant_id = $1 AND id = $2 ${feature === "f07" ? "AND idempotency_key NOT LIKE 'pair/%'" : ""}
+        WHERE tenant_id = $1 AND id = $2 ${feature === "f07" ? "AND idempotency_key NOT LIKE 'pair/%'" : ""}${feature === "f06" ? "AND idempotency_key NOT LIKE 'handoff/%'" : ""}
        RETURNING id`,
       [tenantId, id]
     );
